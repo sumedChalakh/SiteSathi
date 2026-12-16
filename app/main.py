@@ -27,6 +27,7 @@ from app.db import (
     save_chat_turn,
 )
 from app.pdf import PDFGenerationError, render_report_pdf
+from app.seed import seed_demo_report
 from app.schemas import (
     AgentResponse,
     ChatRequest,
@@ -74,6 +75,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI):
         init_db(fastapi_app.state.db_path)
+        if get_settings(db_path_override=fastapi_app.state.db_path).seed_demo_on_empty:
+            seed_demo_report(fastapi_app.state.db_path)
         yield
 
     fastapi_app = FastAPI(title="SiteSaathi", lifespan=lifespan)

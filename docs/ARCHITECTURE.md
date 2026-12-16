@@ -37,8 +37,10 @@ speech.py --> Sarvam saaras:v4     agent.py --> Gemini (JSON mode)
 The `UNIQUE` constraint on `session_id` in `reports` makes saving idempotent.
 
 ## Key trade-offs (see `docs/DECISIONS.md`)
-- Push-to-talk instead of streaming (simpler, fits audio length limits).
-- SQLite instead of Postgres (zero setup, ephemeral on free hosting).
+- Push-to-talk instead of streaming (simpler, fits the 30s audio limit).
+- SQLite instead of Postgres (zero setup; ephemeral `/tmp/sitesaathi.db` on Render Free tier, paired with optional `[DEMO]` cold-start seed).
+- Single Uvicorn worker (`--workers 1`) on Render so in-memory duplicate-chat cache and per-session locks stay consistent.
 - No auth (out of scope for the time box).
-- Browser speech fallback (resilience over purity).
+- Browser speech fallback (resilience over purity; `SPEECH_PROVIDER=browser` default until Sarvam key is configured).
 - Single static frontend with no build step (explainable line-by-line in a live session).
+- OFL Noto Sans + Noto Sans Devanagari fonts fetched into `.fonts/` during Render build (no unlicensed font binaries committed to git).

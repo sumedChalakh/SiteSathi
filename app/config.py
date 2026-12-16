@@ -40,6 +40,7 @@ class Settings:
     pdf_font_path: str | None = None
     max_session_turns: int = DEFAULT_MAX_SESSION_TURNS
     session_expiry_hours: float = DEFAULT_SESSION_EXPIRY_HOURS
+    seed_demo_on_empty: bool = False
 
 
 def _parse_float(raw: str | None, default: float) -> float:
@@ -81,6 +82,7 @@ def get_settings(db_path_override: Path | str | None = None) -> Settings:
     pdf_font_path = (os.getenv("PDF_FONT_PATH") or "").strip() or None
     max_session_turns = max(1, _parse_int(os.getenv("MAX_SESSION_TURNS"), DEFAULT_MAX_SESSION_TURNS))
     session_expiry_hours = max(0.01, _parse_float(os.getenv("SESSION_EXPIRY_HOURS"), DEFAULT_SESSION_EXPIRY_HOURS))
+    seed_demo_on_empty = (os.getenv("SEED_DEMO_ON_EMPTY") or "false").strip().lower() in ("1", "true", "yes")
 
     return Settings(
         gemini_api_key=api_key,
@@ -97,6 +99,7 @@ def get_settings(db_path_override: Path | str | None = None) -> Settings:
         pdf_font_path=pdf_font_path,
         max_session_turns=max_session_turns,
         session_expiry_hours=session_expiry_hours,
+        seed_demo_on_empty=seed_demo_on_empty,
     )
 
 

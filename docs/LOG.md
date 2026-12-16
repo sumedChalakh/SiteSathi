@@ -81,3 +81,10 @@ Done: added fast-fail on non-retryable Gemini `4xx` in `app/agent.py`; added sup
 Decisions: D20 (20-turn cap & 24h expiry), D21 (per-session lock + bounded `client_turn_id` cache), D22 (`415` audio validation + clean JSON error handlers)
 Broke: see FAILURES F12 (`monkeypatch.delenv` reloaded `.env` in `load_dotenv(override=False)`)
 Next: Stage 7 (Render deployment prep & `smoke_test.py`) upon approval
+
+## 2026-12-17 03:06 | Stage 7 | 15 min
+Goal: prepare Render Free deployment (`.python-version`, `render.yaml`, `--workers 1`, `/tmp/sitesaathi.db`, Linux Devanagari PDF font fetch, idempotent `[DEMO]` seed, `smoke_test.py`, deployment docs)
+Done: created `.python-version` (`3.11`), `render.yaml`, `scripts/fetch_pdf_font.py`, `app/seed.py`, `smoke_test.py`, `tests/test_deploy.py`; updated `app/pdf.py` for dual-font Noto Latin + Devanagari rendering; wired `SEED_DEMO_ON_EMPTY` in `app/config.py` and `app/main.py`; updated `.gitignore`, `.env.example`, `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`; verified `pytest -q` (52 passed) and local `uvicorn --workers 1` + `smoke_test.py` against live `gemini-3.1-flash-lite`
+Decisions: D23 (OFL Noto font fetch in Render build + Devanagari spans), D24 (`--workers 1` + `/tmp/sitesaathi.db` + `SEED_DEMO_ON_EMPTY=true`)
+Broke: see FAILURES F13 (fixed Noto GitHub URL), F14 (live Render deploy URL & phone HTTPS mic test pending user GitHub push + Render Dashboard setup)
+Next: push to GitHub, deploy on Render, run `python smoke_test.py <RENDER_URL>`, then Stage 8 upon approval

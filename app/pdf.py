@@ -3,6 +3,7 @@
 import io
 import logging
 from pathlib import Path
+import re
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -13,20 +14,31 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.config import PROJECT_ROOT
 from app.schemas import DailyReport, ReportRecord, VERIFICATION_NOTE
 
 logger = logging.getLogger(__name__)
 
 CANDIDATE_UNICODE_FONTS = [
+    # Downloaded OFL Noto Sans during Render build
+    PROJECT_ROOT / ".fonts" / "NotoSans-Regular.ttf",
     # Windows Devanagari + Latin font
     Path(r"C:\Windows\Fonts\Nirmala.ttc"),
     Path(r"C:\Windows\Fonts\mangal.ttf"),
-    # Linux / Render Devanagari + Latin fonts (fonts-noto-core / fonts-dejavu / freefont)
-    Path("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"),
+    # Linux / Render system fonts
     Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
     Path("/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
 ]
+
+CANDIDATE_DEVANAGARI_FONTS = [
+    PROJECT_ROOT / ".fonts" / "NotoSansDevanagari-Regular.ttf",
+    Path("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"),
+    Path(r"C:\Windows\Fonts\Nirmala.ttc"),
+    Path(r"C:\Windows\Fonts\mangal.ttf"),
+]
+
+_DEVANAGARI_RUN_RE = re.compile(r"([\u0900-\u097F]+)")
 
 _REGISTERED_FONT_CACHE: dict[str, str] = {}
 
@@ -125,38 +137,66 @@ def format_whatsapp_text(record: ReportRecord) -> str:
     return "\n".join(lines)
 
 
-def _resolve_pdf_font(font_path: Path | str | None = None) -> str:
-    """Register an available Unicode/Devanagari font or fall back to Helvetica."""
-    candidates: list[Path] = []
+def _register_font_file(candidate: Path) -> str | None:
+    if not candidate.is_file():
+        return None
+    cache_key = str(candidate.resolve())
+    if cache_key in _REGISTERED_FONT_CACHE:
+        return _REGISTERED_FONT_CACHE[cache_key]
+
+    font_name = f"SiteSaathiFont_{len(_REGISTERED_FONT_CACHE)}"
+    try:
+        if candidate.suffix.lower() == ".ttc":
+            pdfmetrics.registerFont(TTFont(font_name, str(candidate), subfontIndex=0))
+        else:
+            pdfmetrics.registerFont(TTFont(font_name, str(candidate)))
+        _REGISTERED_FONT_CACHE[cache_key] = font_name
+        return font_name
+    except Exception as exc:
+        logger.warning("Could not load font %s: %s", candidate, type(exc).__name__)
+        return None
+
+
+def _resolve_pdf_fonts(font_path: Path | str | None = None) -> tuple[str, str | None]:
+    """Return (base_font_name, devanagari_font_name) for Latin + Hindi PDF rendering."""
+    base_candidates: list[Path] = []
     if font_path:
-        candidates.append(Path(font_path))
-    candidates.extend(CANDIDATE_UNICODE_FONTS)
+        base_candidates.append(Path(font_path))
+    base_candidates.extend(CANDIDATE_UNICODE_FONTS)
 
-    for candidate in candidates:
-        if not candidate.is_file():
-            continue
-        cache_key = str(candidate.resolve())
-        if cache_key in _REGISTERED_FONT_CACHE:
-            return _REGISTERED_FONT_CACHE[cache_key]
+    base_font = "Helvetica"
+    base_file: Path | None = None
+    for candidate in base_candidates:
+        registered = _register_font_file(candidate)
+        if registered:
+            base_font = registered
+            base_file = candidate
+            break
 
-        font_name = f"SiteSaathiUnicode_{len(_REGISTERED_FONT_CACHE)}"
-        try:
-            if candidate.suffix.lower() == ".ttc":
-                pdfmetrics.registerFont(TTFont(font_name, str(candidate), subfontIndex=0))
-            else:
-                pdfmetrics.registerFont(TTFont(font_name, str(candidate)))
-            _REGISTERED_FONT_CACHE[cache_key] = font_name
-            return font_name
-        except Exception as exc:
-            logger.warning("Could not load font %s: %s", candidate, type(exc).__name__)
+    if base_font == "Helvetica":
+        logger.warning("No Unicode TTF/TTC font found; falling back to Helvetica.")
 
-    logger.warning("No Unicode/Devanagari TTF/TTC font found; falling back to Helvetica.")
-    return "Helvetica"
+    # If the base font is already a combined Devanagari+Latin font, reuse it directly.
+    if base_file and any(k in base_file.name.lower() for k in ("nirmala", "mangal", "freesans", "devanagari")):
+        return base_font, base_font
+
+    for dev_candidate in CANDIDATE_DEVANAGARI_FONTS:
+        registered_dev = _register_font_file(dev_candidate)
+        if registered_dev:
+            return base_font, registered_dev
+
+    return base_font, None
 
 
-def _p(text: str, style: ParagraphStyle) -> Paragraph:
-    """Safely XML-escape user-supplied text before building a Platypus Paragraph."""
-    return Paragraph(escape(text).replace("\n", "<br/>"), style)
+def _p(text: str, style: ParagraphStyle, devanagari_font: str | None = None) -> Paragraph:
+    """Safely XML-escape user-supplied text and route Devanagari runs to a Unicode Hindi font."""
+    escaped = escape(text).replace("\n", "<br/>")
+    if devanagari_font and devanagari_font != style.fontName:
+        escaped = _DEVANAGARI_RUN_RE.sub(
+            lambda m: f'<font name="{devanagari_font}">{m.group(1)}</font>',
+            escaped,
+        )
+    return Paragraph(escaped, style)
 
 
 def render_report_pdf(
@@ -164,7 +204,7 @@ def render_report_pdf(
     font_path: Path | str | None = None,
 ) -> bytes:
     """Generate a printable, paginated A4 PDF using ReportLab Platypus."""
-    font_name = _resolve_pdf_font(font_path)
+    font_name, devanagari_font = _resolve_pdf_fonts(font_path)
     report = record.report
     buffer = io.BytesIO()
 
@@ -219,19 +259,20 @@ def render_report_pdf(
     )
 
     story = [
-        _p(f"SiteSaathi — Daily Progress Report #{record.id}", title_style),
+        _p(f"SiteSaathi — Daily Progress Report #{record.id}", title_style, devanagari_font),
         _p(
             f"Created: {record.created_at.strftime('%Y-%m-%d %H:%M UTC')} | "
             f"Confirmed by supervisor: {'Yes' if report.supervisor_confirmed else 'No'}",
             subtitle_style,
+            devanagari_font,
         ),
     ]
 
     meta_table = Table(
         [
-            [_p("Report Date", label_style), _p(record.report_date.isoformat(), body_style)],
-            [_p("Site Name", label_style), _p(format_text(record.site_name or report.site_name), body_style)],
-            [_p("Session ID", label_style), _p(record.session_id, body_style)],
+            [_p("Report Date", label_style, devanagari_font), _p(record.report_date.isoformat(), body_style, devanagari_font)],
+            [_p("Site Name", label_style, devanagari_font), _p(format_text(record.site_name or report.site_name), body_style, devanagari_font)],
+            [_p("Session ID", label_style, devanagari_font), _p(record.session_id, body_style, devanagari_font)],
         ],
         colWidths=[42 * mm, 132 * mm],
     )
@@ -258,9 +299,9 @@ def render_report_pdf(
         ("Blockers", format_blocker_lines(report)),
     ]
     for heading, lines in sections:
-        story.append(_p(heading, section_style))
+        story.append(_p(heading, section_style, devanagari_font))
         for line in lines:
-            story.append(_p(f"• {line}", body_style))
+            story.append(_p(f"• {line}", body_style, devanagari_font))
 
     footer_text = record.verification_note or VERIFICATION_NOTE
 
