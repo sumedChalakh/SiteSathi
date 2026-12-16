@@ -250,3 +250,32 @@ def test_llm_returning_saved_state_is_rejected_and_retried() -> None:
     assert calls["count"] == 2
     assert session.state != "saved"
     assert session.report.supervisor_confirmed is False
+
+
+def test_confirming_reply_uses_validated_backend_summary_not_llm_prose() -> None:
+    # Even if the LLM outputs an optional blocker question or hallucinated quantity in prose,
+    # the backend must read back only the validated report slots.
+    llm_json = json.dumps(
+        {
+            "reply": "999 bags cement aur blocker batayein?",
+            "state": "clarifying",
+            "report": {
+                "work_done": [{"activity": "slab casting", "location": "Block A"}],
+                "manpower": [{"trade": "mason", "count": 4}],
+                "manpower_status": "reported",
+                "materials": [{"name": "cement", "quantity": 80, "unit": "bags", "movement": "consumed"}],
+                "materials_status": "reported",
+            },
+            "missing": ["blockers"],
+        }
+    )
+    caller, _ = _make_mock_llm([llm_json])
+    session = Session()
+
+    session, resp = agent_turn(session, "Slab casting Block A, 80 bags cement, 4 masons", llm_call=caller)
+    assert session.state == "confirming"
+    assert "999" not in resp.reply
+    assert "blocker" not in resp.reply.lower()
+    assert "80 bags cement" in resp.reply
+    assert "4 mason" in resp.reply
+    assert "slab casting (Block A)" in resp.reply

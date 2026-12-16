@@ -39,3 +39,24 @@ Done: wired `/static` mount, `GET /`, and `GET /api/session/{session_id}` in `ap
 Decisions: tap-to-start/tap-to-stop with `interimResults` preview; `GET /api/session/{session_id}` turn-count check before replaying failed `POST /api/chat`
 Broke: see FAILURES F5 (automated Chrome DevTools MCP inspection could not connect; live browser & physical mic/phone checks remain manual)
 Next: Stage 4 (Sarvam speech integration) upon approval
+
+## 2026-12-17 02:23 | Stage 1-3 Diagnosis | 15 min
+Goal: diagnose Gemini fallback and `Voice error (network)` during Stage 3 manual testing without touching `.env` or starting Stage 4
+Done: confirmed `GEMINI_API_KEY` loads cleanly; identified `.env` `GEMINI_MODEL=your_configured_supported_model` (`404 NOT_FOUND`) and `gemini-3.8-flash` upstream `503`/`504` instability; verified `gemini-3.1-flash-lite` completes the 3-turn DPR flow in `2.35s`/turn via `POST /api/chat`; improved `agent.py` error category logging, raised default timeout to `25.0s`, and clarified `SpeechRecognition` `network` error banner in `static/app.js`
+Decisions: kept `DEFAULT_GEMINI_MODEL` unchanged pending user approval after reporting findings
+Broke: see FAILURES F6, F7, F8
+Next: await user decision on `GEMINI_MODEL` / `.env` and approval for any follow-up fix or Stage 4
+
+## 2026-12-17 02:29 | Stage 1-3 Revalidation (New Key) | 8 min
+Goal: revalidate Gemini access and 3-turn `POST /api/chat` conversation with the newly generated `GEMINI_API_KEY` in `.env`
+Done: confirmed `has_gemini_api_key() == True`; verified `gemini-3.1-flash-lite` (`2.46s`) and `gemini-3.8-flash` (`13.76s`) both respond on the new key; ran live 3-turn `POST /api/chat` + `POST /api/confirm` on `gemini-3.1-flash-lite` (`5.81s`, `2.44s`, `7.26s`, `0.02s` confirm, zero API errors, all fields extracted and preserved)
+Decisions: noted `.env` still has `GEMINI_MODEL=your_configured_supported_model` (unmodified); kept Stage 4 paused
+Broke: see FAILURES F6, F7, F9
+Next: user updates `.env` `GEMINI_MODEL` and approves any prompt/readback polish or Stage 4
+
+## 2026-12-17 02:35 | Stage 3 Gemini Hardening & F9 Fix | 12 min
+Goal: benchmark `gemini-3.5-flash-lite` vs `gemini-3.1-flash-lite`, fix `F9` (one question per turn, deterministic backend readback, no optional questions in `confirming`), add regression tests, and verify live flow
+Done: benchmarked 4-turn conversation (`3.5-flash-lite` 5.88s avg vs `3.1-flash-lite` 3.13s avg, both 4/4 valid); retained `gemini-3.1-flash-lite` as `DEFAULT_GEMINI_MODEL`; tightened `docs/prompts/system_prompt.md`; added `build_confirmation_readback` and `enforce_single_question` in `app/state.py`; added regression tests in `test_state.py`, `test_agent_cases.py`, `test_api.py` (27 passed in `pytest -q`); verified live 4-turn + confirm run on `gemini-3.1-flash-lite`
+Decisions: D13 (`gemini-3.1-flash-lite` retained on latency), D14 (deterministic backend confirmation readback + single-question guard)
+Broke: F7 and F9 fixed (`F6` remains open until user updates `GEMINI_MODEL` in `.env`)
+Next: Stage 4 (Sarvam speech integration) upon approval

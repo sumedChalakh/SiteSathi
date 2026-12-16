@@ -482,6 +482,11 @@ function setupSpeechRecognition() {
       showBanner("No speech detected. Tap to speak again or type below.", {
         isError: false,
       });
+    } else if (event.error === "network") {
+      showBanner(
+        "Browser speech service unavailable (network error). You can type your update below.",
+        { isError: false }
+      );
     } else if (event.error !== "aborted") {
       showBanner(
         `Voice error (${event.error}). Use the text box below to continue.`,

@@ -237,3 +237,46 @@ def test_frontend_static_routes_and_session_read(tmp_path: Path) -> None:
 
     missing_sess = client.get("/api/session/does-not-exist")
     assert missing_sess.status_code == 404
+
+
+def test_supervisor_receives_summary_before_confirm_enabled(tmp_path: Path) -> None:
+    db_file = tmp_path / "summary_gate.db"
+    # Mock LLM returns optional blocker prose, verifying API returns backend readback before confirm.
+    llm_like_response = AgentResponse(
+        reply="Kya koi blocker tha?",
+        state="clarifying",
+        report=ExtractedReport(
+            work_done=[WorkItem(activity="slab casting")],
+            manpower=[ManpowerItem(trade="mason", count=4), ManpowerItem(trade="helper", count=6)],
+            manpower_status="reported",
+            materials=[MaterialItem(name="cement", quantity=80, unit="bags", movement="consumed")],
+            materials_status="reported",
+        ),
+        missing=["blockers"],
+    )
+    app = create_app(db_path=db_file, agent_turn_fn=_mock_agent_factory([llm_like_response]))
+    client = TestClient(app)
+
+    sid = client.post("/api/session").json()["session_id"]
+    chat_data = client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "Slab casting, 80 bags cement, 4 mason, 6 helper"},
+    ).json()
+
+    assert chat_data["state"] == "confirming"
+    assert chat_data["reply"].startswith("Summary (supervisor-reported):")
+    assert "slab casting" in chat_data["reply"]
+    assert "80 bags cement" in chat_data["reply"]
+    assert "4 mason" in chat_data["reply"]
+    assert "blocker" not in chat_data["reply"].lower()
+    assert chat_data["report"]["supervisor_confirmed"] is False
+
+    # Confirm succeeds only after supervisor received confirming state + deterministic summary.
+    confirm_data = client.post("/api/confirm", json={"session_id": sid}).json()
+    assert confirm_data["state"] == "saved"
+    assert confirm_data["report"]["supervisor_confirmed"] is True
+
+    # Verify frontend script gates Confirm & Correct solely on state === "confirming" after rendering reply/report.
+    js_text = client.get("/static/app.js").text
+    assert 'const isConfirming = appState.state === "confirming";' in js_text
+    assert "els.confirmActions.hidden = !isConfirming;" in js_text

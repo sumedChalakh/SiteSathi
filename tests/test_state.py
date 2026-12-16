@@ -156,3 +156,74 @@ def test_t8_confirm_is_idempotent_in_confirming_state() -> None:
     assert already_saved_2 is True
     assert session.state == "saved"
     assert session.report.supervisor_confirmed is True
+
+
+def test_f9_one_question_suppression_and_deterministic_readback() -> None:
+    session = Session()
+
+    # Turn 1: LLM tries asking two topics at once ("manpower aur materials").
+    resp1 = AgentResponse(
+        reply="Slab casting ke liye kitne manpower aur kaunse materials use hue?",
+        state="clarifying",
+        report=ExtractedReport(work_done=[WorkItem(activity="slab casting")]),
+        missing=["manpower", "materials"],
+    )
+    session, out1 = apply_agent_turn(session, "Aaj slab casting hui.", resp1)
+    assert out1.state == "clarifying"
+    assert out1.reply.count("?") == 1
+    assert "materials" not in out1.reply.lower()
+
+    # Turn 2: LLM acknowledges materials + asks one manpower question -> preserved.
+    resp2 = AgentResponse(
+        reply="Theek hai, 80 bags cement note kiya. Aaj site par kitne log kaam kar rahe the?",
+        state="clarifying",
+        report=ExtractedReport(
+            materials=[MaterialItem(name="cement", quantity=80, unit="bags", movement="consumed")],
+            materials_status="reported",
+        ),
+        missing=["manpower"],
+    )
+    session, out2 = apply_agent_turn(session, "80 bags cement use hua.", resp2)
+    assert out2.state == "clarifying"
+    assert "80 bags cement note kiya" in out2.reply
+    assert session.report.work_done[0].activity == "slab casting"
+
+    # Turn 3: All required fields complete; LLM asks optional blocker question -> suppressed and replaced by deterministic readback.
+    resp3 = AgentResponse(
+        reply="Kya koi kaam mein rukawat (blocker) aayi?",
+        state="clarifying",
+        report=ExtractedReport(
+            manpower=[ManpowerItem(trade="mason", count=4), ManpowerItem(trade="helper", count=6)],
+            manpower_status="reported",
+        ),
+        missing=["blockers"],
+    )
+    session, out3 = apply_agent_turn(session, "4 mason aur 6 helpers the.", resp3)
+    assert session.state == "confirming"
+    assert out3.state == "confirming"
+    assert out3.missing == []
+    assert "blocker" not in out3.reply.lower()
+    assert out3.reply.startswith("Summary (supervisor-reported):")
+    assert "slab casting" in out3.reply
+    assert "4 mason" in out3.reply
+    assert "6 helper" in out3.reply
+    assert "80 bags cement" in out3.reply
+
+    # Turn 4: Correction updates cement and updates deterministic summary while preserving other fields.
+    resp4 = AgentResponse(
+        reply="Updated",
+        state="confirming",
+        report=ExtractedReport(
+            materials=[MaterialItem(name="cement", quantity=60, unit="bags", movement=None)],
+            materials_status="reported",
+        ),
+        missing=[],
+        is_correction=True,
+    )
+    session, out4 = apply_agent_turn(session, "Nahi, 60 bag cement tha.", resp4)
+    assert session.state == "confirming"
+    assert "60 bags cement" in out4.reply
+    assert "80 bags cement" not in out4.reply
+    assert session.report.materials[0].movement == "consumed"
+    assert session.report.work_done[0].activity == "slab casting"
+    assert session.report.manpower[0].count == 4

@@ -9,8 +9,8 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SYSTEM_PROMPT_PATH = PROJECT_ROOT / "docs" / "prompts" / "system_prompt.md"
 DEFAULT_DB_PATH = PROJECT_ROOT / "sitesaathi.db"
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
-DEFAULT_GEMINI_TIMEOUT_SECONDS = 15.0
+DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_GEMINI_TIMEOUT_SECONDS = 25.0
 
 
 @dataclass(frozen=True)

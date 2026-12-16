@@ -129,10 +129,24 @@ def agent_turn(
             parsed = AgentResponse.model_validate_json(cleaned)
             break
         except (ValidationError, ValueError) as exc:
-            logger.warning("Agent JSON validation failed on attempt %d: %s", attempt + 1, type(exc).__name__)
+            logger.warning(
+                "Agent JSON validation failed on attempt %d (model=%s): %s",
+                attempt + 1,
+                settings.gemini_model,
+                type(exc).__name__,
+            )
             retry_hint = "Previous response was invalid JSON. Return ONLY valid JSON matching the schema."
         except Exception as exc:
-            logger.warning("Agent call failed on attempt %d: %s", attempt + 1, type(exc).__name__)
+            code = getattr(exc, "code", None)
+            status = getattr(exc, "status", None)
+            logger.warning(
+                "Agent call failed on attempt %d (model=%s, code=%s, status=%s): %s",
+                attempt + 1,
+                settings.gemini_model,
+                code,
+                status,
+                type(exc).__name__,
+            )
             retry_hint = None
 
     if parsed is None:
