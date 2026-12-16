@@ -95,3 +95,10 @@ Done: added `critical_fields` to `tests/hinglish_stt_cases.json`; implemented de
 Decisions: kept `mode=codemix` unchanged; preserved earlier `H15` `"beam shutterin  ng"` glitch in `FAILURES.md` and unit tests
 Broke: see FAILURES F10 (closed synthetic), F15 (surface quirks & intermittent `H15` glitch logged)
 Next: Render deployment / Stage 8 human-voice testing upon user approval
+
+## 2026-12-17 03:56 | Speech Provider Config Fix | 10 min
+Goal: enable `SPEECH_PROVIDER=sarvam` in `render.yaml` and `.env.example` while safeguarding missing/invalid keys with browser fallback
+Done: inspected `config.py`, `render.yaml`, `.env.example`, `speech.py`, `main.py`, and `test_speech.py`; verified local `get_settings()` resolves `speech_provider=sarvam`, `sarvam_key_configured=True`, `saaras:v4`, `bulbul:v4-flash`, `15.0s`; updated `render.yaml` (`SPEECH_PROVIDER=sarvam` + Sarvam model/timeout vars, `SARVAM_API_KEY` `sync: false`), `.env.example`, and warning logs in `app/config.py`; added tests for `sarvam`, `browser`, missing key, invalid provider, `/api/speech/config`, and STT/TTS selection in `tests/test_speech.py`; updated `README.md`, `DECISIONS.md`, `FAILURES.md`
+Decisions: D25 (`SPEECH_PROVIDER=sarvam` in `render.yaml` & `.env.example` with automatic browser fallback)
+Broke: see FAILURES F16
+Next: push to GitHub, verify Render env vars, and proceed to Stage 8 upon approval

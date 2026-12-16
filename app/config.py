@@ -1,11 +1,14 @@
 """Application configuration loaded from environment variables."""
 
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SYSTEM_PROMPT_PATH = PROJECT_ROOT / "docs" / "prompts" / "system_prompt.md"
@@ -73,7 +76,11 @@ def get_settings(db_path_override: Path | str | None = None) -> Settings:
 
     sarvam_key = (os.getenv("SARVAM_API_KEY") or "").strip() or None
     raw_provider = (os.getenv("SPEECH_PROVIDER") or "browser").strip().lower()
+    if raw_provider not in ("browser", "sarvam", ""):
+        logger.warning("Invalid SPEECH_PROVIDER=%r; defaulting to 'browser'.", raw_provider)
     speech_provider: SpeechProvider = "sarvam" if raw_provider == "sarvam" else "browser"
+    if speech_provider == "sarvam" and sarvam_key is None:
+        logger.warning("SPEECH_PROVIDER=sarvam but SARVAM_API_KEY is missing; browser speech fallback will be used.")
 
     sarvam_stt_model = (os.getenv("SARVAM_STT_MODEL") or DEFAULT_SARVAM_STT_MODEL).strip() or DEFAULT_SARVAM_STT_MODEL
     sarvam_tts_model = (os.getenv("SARVAM_TTS_MODEL") or DEFAULT_SARVAM_TTS_MODEL).strip() or DEFAULT_SARVAM_TTS_MODEL

@@ -9,7 +9,7 @@ Voice-first Daily Progress Report (DPR) assistant for construction site supervis
 - Python 3.11 (`.python-version`) / FastAPI / Uvicorn (`--workers 1`)
 - SQLite (`sqlite3`)
 - Gemini API (`gemini-3.1-flash-lite` via `google-genai`)
-- Sarvam AI REST API (`httpx.AsyncClient`: `saaras:v4` STT in `codemix` mode, `bulbul:v4-flash` MP3 TTS) with browser Web Speech API fallback (`SPEECH_PROVIDER=browser` default)
+- Sarvam AI REST API (`httpx.AsyncClient`: `saaras:v4` STT in `codemix` mode, `bulbul:v4-flash` MP3 TTS) with automatic browser Web Speech API fallback (`SPEECH_PROVIDER=sarvam` when `SARVAM_API_KEY` is configured)
 - Plain HTML, CSS, JavaScript (`static/`)
 - `reportlab` (PDF export with SIL OFL Noto Sans + Noto Sans Devanagari fonts) & `pypdf` (PDF tests)
 - `pytest`
@@ -21,7 +21,10 @@ python scripts/fetch_pdf_font.py
 uvicorn app.main:app --reload
 ```
 
-Copy `.env.example` to `.env` and configure `GEMINI_API_KEY` (plus `GEMINI_MODEL=gemini-3.1-flash-lite`). Optionally set `SARVAM_API_KEY` and `SPEECH_PROVIDER=sarvam` when enabling Sarvam speech.
+Copy `.env.example` to `.env` and configure your keys locally (`.env` is git-ignored; local `.env` and Render Dashboard environment variables are configured independently):
+- `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-3.1-flash-lite`
+- `SPEECH_PROVIDER=sarvam` and `SARVAM_API_KEY` (if `SARVAM_API_KEY` is missing, SiteSaathi automatically falls back to browser speech)
+- `SARVAM_STT_MODEL=saaras:v4`, `SARVAM_TTS_MODEL=bulbul:v4-flash`, `SARVAM_TIMEOUT_SECONDS=15`
 
 - Voice assistant UI: `http://127.0.0.1:8000/`
 - Saved reports list: `http://127.0.0.1:8000/reports`
@@ -34,14 +37,18 @@ Copy `.env.example` to `.env` and configure `GEMINI_API_KEY` (plus `GEMINI_MODEL
    - **Build Command**: `pip install -r requirements.txt && python scripts/fetch_pdf_font.py`
    - **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
    - **Health Check Path**: `/health`
-3. Set Environment Variables in Render Dashboard (never commit secrets):
+3. Set Environment Variables independently in Render Dashboard (never commit secrets):
    - `GEMINI_API_KEY` = *(your secret Gemini key)*
    - `GEMINI_MODEL` = `gemini-3.1-flash-lite`
-   - `SPEECH_PROVIDER` = `browser` *(until `SARVAM_API_KEY` is configured)*
+   - `SPEECH_PROVIDER` = `sarvam` *(falls back automatically to browser speech if `SARVAM_API_KEY` is unset)*
+   - `SARVAM_API_KEY` = *(your secret Sarvam key)*
+   - `SARVAM_STT_MODEL` = `saaras:v4`
+   - `SARVAM_TTS_MODEL` = `bulbul:v4-flash`
+   - `SARVAM_TIMEOUT_SECONDS` = `15.0`
    - `DB_PATH` = `/tmp/sitesaathi.db`
    - `SEED_DEMO_ON_EMPTY` = `true` *(seeds one clearly labeled `[DEMO]` sample report on empty cold start)*
    - `PDF_FONT_PATH` = `.fonts/NotoSans-Regular.ttf`
-   - `SARVAM_API_KEY` = *(optional)*
+4. Verify Sarvam activation by opening `GET /api/speech/config` (`{"speech_provider": "sarvam", "sarvam_available": true, "max_audio_seconds": 28}`) and checking the header shows `Speech: sarvam`.
 4. Once live (HTTPS is provided automatically by Render, which is required for mobile microphone access), run the smoke test from your machine:
    ```bash
    python smoke_test.py https://your-service.onrender.com

@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import httpx
 
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, has_sarvam_api_key
 from app.main import create_app
 from app.speech import (
     MAX_AUDIO_BYTES,
@@ -36,18 +36,125 @@ def _sarvam_settings(tmp_path: Path, key: str | None = "test-sarvam-key", provid
 
 def test_speech_config_endpoint_hides_keys(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SPEECH_PROVIDER", "browser")
-    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    monkeypatch.setenv("SARVAM_API_KEY", "")
     app = create_app(db_path=tmp_path / "cfg.db")
     client = TestClient(app)
 
     resp = client.get("/api/speech/config")
     assert resp.status_code == 200
-    data = resp.json()
-    assert data == {
+    assert resp.json() == {
         "speech_provider": "browser",
         "sarvam_available": False,
         "max_audio_seconds": 28,
     }
+
+
+def test_speech_config_sarvam_active_missing_key_and_invalid_provider(monkeypatch, tmp_path: Path) -> None:
+    # 1) SPEECH_PROVIDER=sarvam with valid configured key
+    monkeypatch.setenv("SPEECH_PROVIDER", "sarvam")
+    monkeypatch.setenv("SARVAM_API_KEY", "dummy-sarvam-secret")
+    assert has_sarvam_api_key() is True
+
+    app = create_app(db_path=tmp_path / "cfg_sarvam.db")
+    client = TestClient(app)
+    resp = client.get("/api/speech/config")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "speech_provider": "sarvam",
+        "sarvam_available": True,
+        "max_audio_seconds": 28,
+    }
+    assert "dummy-sarvam-secret" not in resp.text
+
+    # 2) SPEECH_PROVIDER=sarvam with missing key reports sarvam_available=False
+    monkeypatch.setenv("SARVAM_API_KEY", "")
+    assert has_sarvam_api_key() is False
+    resp_missing = client.get("/api/speech/config")
+    assert resp_missing.status_code == 200
+    assert resp_missing.json() == {
+        "speech_provider": "sarvam",
+        "sarvam_available": False,
+        "max_audio_seconds": 28,
+    }
+
+    # 3) Invalid SPEECH_PROVIDER safely falls back to browser
+    monkeypatch.setenv("SPEECH_PROVIDER", "unknown_provider")
+    monkeypatch.setenv("SARVAM_API_KEY", "dummy-sarvam-secret")
+    resp_invalid = client.get("/api/speech/config")
+    assert resp_invalid.status_code == 200
+    assert resp_invalid.json() == {
+        "speech_provider": "browser",
+        "sarvam_available": False,
+        "max_audio_seconds": 28,
+    }
+
+
+def test_provider_selection_for_stt_and_tts_endpoints(monkeypatch, tmp_path: Path) -> None:
+    async def fake_stt(audio_bytes, filename, content_type, language_code, settings):
+        return await transcribe_with_sarvam(
+            audio_bytes,
+            filename,
+            content_type,
+            language_code,
+            settings,
+            client=httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _req: httpx.Response(
+                        200,
+                        json={"transcript": "80 bags cement", "language_code": language_code},
+                    )
+                )
+            ),
+        )
+
+    async def fake_tts(text, language_code, settings):
+        encoded = base64.b64encode(b"ID3-mp3").decode("ascii")
+        return await synthesize_with_sarvam(
+            text,
+            language_code,
+            settings,
+            client=httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _req: httpx.Response(200, json={"audios": [encoded]})
+                )
+            ),
+        )
+
+    app = create_app(db_path=tmp_path / "provider_select.db", stt_fn=fake_stt, tts_fn=fake_tts)
+    client = TestClient(app)
+
+    # Browser mode falls back without calling Sarvam
+    monkeypatch.setenv("SPEECH_PROVIDER", "browser")
+    monkeypatch.setenv("SARVAM_API_KEY", "dummy-sarvam-secret")
+    stt_browser = client.post(
+        "/api/stt",
+        files={"file": ("clip.webm", b"audio", "audio/webm")},
+        data={"language_code": "hi-IN"},
+    )
+    assert stt_browser.status_code == 200
+    assert stt_browser.json()["provider"] == "browser"
+    assert stt_browser.json()["fallback_to_browser"] is True
+
+    tts_browser = client.post("/api/tts", json={"text": "Namaste", "language_code": "hi-IN"})
+    assert tts_browser.status_code == 503
+    assert tts_browser.json()["fallback_to_browser"] is True
+
+    # Sarvam mode with configured key uses Sarvam STT & TTS
+    monkeypatch.setenv("SPEECH_PROVIDER", "sarvam")
+    stt_sarvam = client.post(
+        "/api/stt",
+        files={"file": ("clip.webm", b"audio", "audio/webm")},
+        data={"language_code": "hi-IN"},
+    )
+    assert stt_sarvam.status_code == 200
+    assert stt_sarvam.json()["provider"] == "sarvam"
+    assert stt_sarvam.json()["fallback_to_browser"] is False
+    assert stt_sarvam.json()["transcript"] == "80 bags cement"
+
+    tts_sarvam = client.post("/api/tts", json={"text": "Namaste", "language_code": "hi-IN"})
+    assert tts_sarvam.status_code == 200
+    assert tts_sarvam.headers["content-type"] == "audio/mpeg"
+    assert tts_sarvam.content == b"ID3-mp3"
 
 
 def test_stt_rejects_empty_overduration_and_oversized_audio(tmp_path: Path) -> None:

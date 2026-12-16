@@ -12,12 +12,18 @@ services:
       - key: GEMINI_MODEL
         value: gemini-3.1-flash-lite
       - key: SPEECH_PROVIDER
-        value: browser
+        value: sarvam
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: SARVAM_STT_MODEL
+        value: saaras:v4
+      - key: SARVAM_TTS_MODEL
+        value: bulbul:v4-flash
+      - key: SARVAM_TIMEOUT_SECONDS
+        value: "15.0"
       - key: DB_PATH
         value: /tmp/sitesaathi.db
       - key: SEED_DEMO_ON_EMPTY
         value: "true"
-      - key: SARVAM_API_KEY
-        sync: false
       - key: PDF_FONT_PATH
         value: .fonts/NotoSans-Regular.ttf
