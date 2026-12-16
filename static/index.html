@@ -3,14 +3,119 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SiteSaathi</title>
-  <link rel="stylesheet" href="style.css" />
+  <title>SiteSaathi — Daily Progress Report</title>
+  <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
-  <main>
-    <h1>SiteSaathi</h1>
-    <p>Frontend scaffold ready (Stage 3).</p>
-  </main>
-  <script src="app.js"></script>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand-row">
+        <div>
+          <h1>SiteSaathi</h1>
+          <p class="subtitle">Voice DPR Assistant</p>
+        </div>
+        <span id="stateBadge" class="state-badge state-gathering">gathering</span>
+      </div>
+
+      <div class="toolbar-row">
+        <label class="lang-picker" for="langSelect">
+          <span>Language</span>
+          <select id="langSelect" aria-label="Speech language">
+            <option value="hi-IN" selected>Hindi (hi-IN)</option>
+            <option value="en-IN">English (en-IN)</option>
+          </select>
+        </label>
+
+        <button id="ttsToggleBtn" type="button" class="btn-secondary btn-compact" aria-pressed="true">
+          Voice: On
+        </button>
+        <button id="newSessionBtn" type="button" class="btn-secondary btn-compact">
+          New
+        </button>
+      </div>
+    </header>
+
+    <div id="statusBanner" class="status-banner" role="alert" hidden>
+      <span id="statusMessage"></span>
+      <button id="retryBtn" type="button" class="btn-retry" hidden>Retry</button>
+    </div>
+
+    <main class="content-area">
+      <section aria-label="Conversation" class="chat-panel">
+        <div id="chatLog" class="chat-log"></div>
+        <div id="transcriptBox" class="transcript-box" hidden>
+          <span class="transcript-label">Live transcript:</span>
+          <span id="transcriptText"></span>
+        </div>
+      </section>
+
+      <section id="reviewCard" class="review-card" aria-label="Report preview">
+        <div class="review-header">
+          <h2>DPR Review</h2>
+          <span id="reviewStatusText" class="review-meta">Draft</span>
+        </div>
+
+        <dl class="review-grid">
+          <div class="review-row">
+            <dt>Date</dt>
+            <dd id="fieldDate">Not stated</dd>
+          </div>
+          <div class="review-row">
+            <dt>Site Name</dt>
+            <dd id="fieldSite">Not stated</dd>
+          </div>
+          <div class="review-row">
+            <dt>Work Done</dt>
+            <dd id="fieldWork">Not stated</dd>
+          </div>
+          <div class="review-row">
+            <dt>Manpower</dt>
+            <dd id="fieldManpower">Not stated</dd>
+          </div>
+          <div class="review-row">
+            <dt>Materials</dt>
+            <dd id="fieldMaterials">Not stated</dd>
+          </div>
+          <div class="review-row">
+            <dt>Blockers</dt>
+            <dd id="fieldBlockers">Not stated</dd>
+          </div>
+        </dl>
+
+        <div id="savedBanner" class="saved-banner" hidden></div>
+        <p id="verificationFooter" class="verification-footer">
+          Supervisor-reported. Not independently verified.
+        </p>
+      </section>
+    </main>
+
+    <footer class="controls-dock">
+      <div id="confirmActions" class="confirm-actions" hidden>
+        <button id="confirmBtn" type="button" class="btn-confirm">
+          Confirm &amp; Save
+        </button>
+        <button id="correctBtn" type="button" class="btn-correct">
+          Correct
+        </button>
+      </div>
+
+      <button id="pttBtn" type="button" class="btn-ptt">
+        Tap to Speak
+      </button>
+
+      <form id="textForm" class="text-form" autocomplete="off">
+        <label class="sr-only" for="textInput">Type message</label>
+        <input
+          id="textInput"
+          type="text"
+          placeholder="Type progress or correction..."
+          enterkeyhint="send"
+        />
+        <button id="sendBtn" type="submit" class="btn-send">Send</button>
+      </form>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
 </body>
 </html>

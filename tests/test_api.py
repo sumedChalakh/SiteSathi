@@ -207,3 +207,33 @@ def test_reports_list_detail_pdf_and_restart_persistence(tmp_path: Path) -> None
     pdf_stub = client2.get(f"/api/reports/{report_id}/pdf")
     assert pdf_stub.status_code == 501
     assert pdf_stub.json()["detail"] == "PDF export is implemented in Stage 5"
+
+
+def test_frontend_static_routes_and_session_read(tmp_path: Path) -> None:
+    db_file = tmp_path / "ui.db"
+    app = create_app(db_path=db_file, agent_turn_fn=_mock_agent_factory([_clarifying_turn_response()]))
+    client = TestClient(app)
+
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert "SiteSaathi" in index_resp.text
+    assert "/static/app.js" in index_resp.text
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    assert "SpeechRecognition" in js_resp.text
+
+    css_resp = client.get("/static/style.css")
+    assert css_resp.status_code == 200
+    assert ".btn-ptt" in css_resp.text
+
+    session_id = client.post("/api/session").json()["session_id"]
+    client.post("/api/chat", json={"session_id": session_id, "message": "Slab casting Block A"})
+
+    sess_read = client.get(f"/api/session/{session_id}")
+    assert sess_read.status_code == 200
+    assert len(sess_read.json()["turns"]) == 2
+    assert sess_read.json()["state"] == "clarifying"
+
+    missing_sess = client.get("/api/session/does-not-exist")
+    assert missing_sess.status_code == 404

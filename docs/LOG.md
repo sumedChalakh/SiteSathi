@@ -32,3 +32,10 @@ Done: added `db_path` config, API Pydantic schemas with backend `VERIFICATION_NO
 Decisions: D9 (`create_app` factory), D10 (`BEGIN IMMEDIATE` + `UNIQUE(session_id)`), D11 (`501` PDF stub until Stage 5)
 Broke: see FAILURES F4 (`executescript` implicit commit inside `BEGIN IMMEDIATE` fixed)
 Next: Stage 3 (frontend with browser speech) upon approval
+
+## 2026-12-17 02:02 | Stage 3 | 15 min
+Goal: single-page frontend in `static/` (`index.html`, `style.css`, `app.js`) with tap-to-talk Web Speech, text fallback, review card (`Not stated` / `None reported`), `Confirm`/`Correct` gating, and safe network retry
+Done: wired `/static` mount, `GET /`, and `GET /api/session/{session_id}` in `app/main.py`; built `static/index.html`, `static/style.css`, and `static/app.js`; added static/session route tests in `tests/test_api.py` (24 passed in `pytest -q`)
+Decisions: tap-to-start/tap-to-stop with `interimResults` preview; `GET /api/session/{session_id}` turn-count check before replaying failed `POST /api/chat`
+Broke: see FAILURES F5 (automated Chrome DevTools MCP inspection could not connect; live browser & physical mic/phone checks remain manual)
+Next: Stage 4 (Sarvam speech integration) upon approval

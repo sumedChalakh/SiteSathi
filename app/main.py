@@ -5,9 +5,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.agent import agent_turn
-from app.config import get_settings
+from app.config import PROJECT_ROOT, get_settings
 from app.db import (
     SessionNotFoundError,
     confirm_and_save_report,
@@ -55,6 +57,14 @@ def create_app(
     if db_path is not None:
         init_db(resolved_db_path)
 
+    static_dir = PROJECT_ROOT / "static"
+    fastapi_app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    @fastapi_app.get("/")
+    def index() -> FileResponse:
+        """Serve the single-page frontend."""
+        return FileResponse(static_dir / "index.html")
+
     @fastapi_app.get("/health")
     def health() -> dict[str, str]:
         """Basic health check endpoint."""
@@ -70,6 +80,14 @@ def create_app(
             report=session.report,
             greeting="Namaste! Aaj site par kya kaam hua?",
         )
+
+    @fastapi_app.get("/api/session/{session_id}", response_model=Session)
+    def read_session(session_id: str) -> Session:
+        """Read current session state, report, and persisted turns for safe UI reconciliation."""
+        try:
+            return get_session(fastapi_app.state.db_path, session_id)
+        except SessionNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @fastapi_app.post("/api/chat", response_model=ChatResponse)
     def chat_turn(req: ChatRequest) -> ChatResponse:
