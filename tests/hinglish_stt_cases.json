@@ -2,76 +2,196 @@
   {
     "id": "H1",
     "language_code": "hi-IN",
-    "text": "Aaj Block A mein slab casting hua aur 80 bags cement use hua."
+    "text": "Aaj Block A mein slab casting hua aur 80 bags cement use hua.",
+    "critical_fields": {
+      "quantities": ["80"],
+      "units": ["bags"],
+      "materials": ["cement"],
+      "manpower": [],
+      "activities": ["slab casting"],
+      "locations_ids": ["Block A"]
+    }
   },
   {
     "id": "H2",
     "language_code": "hi-IN",
-    "text": "Site par 4 mason aur 6 helpers kaam kar rahe the."
+    "text": "Site par 4 mason aur 6 helpers kaam kar rahe the.",
+    "critical_fields": {
+      "quantities": ["4", "6"],
+      "units": [],
+      "materials": [],
+      "manpower": ["mason", "helpers"],
+      "activities": [],
+      "locations_ids": []
+    }
   },
   {
     "id": "H3",
     "language_code": "hi-IN",
-    "text": "Second floor par shuttering aur steel binding complete ho gayi."
+    "text": "Second floor par shuttering aur steel binding complete ho gayi.",
+    "critical_fields": {
+      "quantities": [],
+      "units": [],
+      "materials": [],
+      "manpower": [],
+      "activities": ["shuttering", "steel binding"],
+      "locations_ids": ["Second floor"]
+    }
   },
   {
     "id": "H4",
     "language_code": "hi-IN",
-    "text": "Aaj 1200 kg steel bar cutting aur bending hua."
+    "text": "Aaj 1200 kg steel bar cutting aur bending hua.",
+    "critical_fields": {
+      "quantities": ["1200"],
+      "units": ["kg"],
+      "materials": ["steel bar"],
+      "manpower": [],
+      "activities": ["cutting", "bending"],
+      "locations_ids": []
+    }
   },
   {
     "id": "H5",
     "language_code": "hi-IN",
-    "text": "Column C4 aur C5 ki PCC pouring 12 cubic meter hui."
+    "text": "Column C4 aur C5 ki PCC pouring 12 cubic meter hui.",
+    "critical_fields": {
+      "quantities": ["12"],
+      "units": ["cubic meter"],
+      "materials": [],
+      "manpower": [],
+      "activities": ["PCC pouring"],
+      "locations_ids": ["Column", "C4", "C5"]
+    }
   },
   {
     "id": "H6",
     "language_code": "hi-IN",
-    "text": "Subah 50 bags cement godown mein receive hua."
+    "text": "Subah 50 bags cement godown mein receive hua.",
+    "critical_fields": {
+      "quantities": ["50"],
+      "units": ["bags"],
+      "materials": ["cement"],
+      "manpower": [],
+      "activities": ["receive"],
+      "locations_ids": ["godown"]
+    }
   },
   {
     "id": "H7",
     "language_code": "hi-IN",
-    "text": "2 brass river sand aur 3 brass aggregate site par aaya."
+    "text": "2 brass river sand aur 3 brass aggregate site par aaya.",
+    "critical_fields": {
+      "quantities": ["2", "3"],
+      "units": ["brass"],
+      "materials": ["river sand", "aggregate"],
+      "manpower": [],
+      "activities": [],
+      "locations_ids": []
+    }
   },
   {
     "id": "H8",
     "language_code": "hi-IN",
-    "text": "East wing brickwork ke liye 3500 bricks consume hui."
+    "text": "East wing brickwork ke liye 3500 bricks consume hui.",
+    "critical_fields": {
+      "quantities": ["3500"],
+      "units": ["bricks"],
+      "materials": ["bricks"],
+      "manpower": [],
+      "activities": ["brickwork"],
+      "locations_ids": ["East wing"]
+    }
   },
   {
     "id": "H9",
     "language_code": "hi-IN",
-    "text": "Nahi, 80 nahi 60 bags cement tha."
+    "text": "Nahi, 80 nahi 60 bags cement tha.",
+    "critical_fields": {
+      "quantities": ["80", "60"],
+      "units": ["bags"],
+      "materials": ["cement"],
+      "manpower": [],
+      "activities": [],
+      "locations_ids": []
+    }
   },
   {
     "id": "H10",
     "language_code": "hi-IN",
-    "text": "Barish ki wajah se 2 ghante plastering ruk gaya."
+    "text": "Barish ki wajah se 2 ghante plastering ruk gaya.",
+    "critical_fields": {
+      "quantities": ["2"],
+      "units": ["ghante"],
+      "materials": [],
+      "manpower": [],
+      "activities": ["plastering"],
+      "locations_ids": []
+    }
   },
   {
     "id": "H11",
     "language_code": "hi-IN",
-    "text": "Water pump kharab hone se curing late start hui."
+    "text": "Water pump kharab hone se curing late start hui.",
+    "critical_fields": {
+      "quantities": [],
+      "units": [],
+      "materials": [],
+      "manpower": [],
+      "activities": ["curing"],
+      "locations_ids": ["Water pump"]
+    }
   },
   {
     "id": "H12",
     "language_code": "hi-IN",
-    "text": "Aaj 3 carpenter, 5 bar bender aur 8 mazdoor site par the."
+    "text": "Aaj 3 carpenter, 5 bar bender aur 8 mazdoor site par the.",
+    "critical_fields": {
+      "quantities": ["3", "5", "8"],
+      "units": [],
+      "materials": [],
+      "manpower": ["carpenter", "bar bender", "mazdoor"],
+      "activities": [],
+      "locations_ids": []
+    }
   },
   {
     "id": "H13",
     "language_code": "hi-IN",
-    "text": "Footing number F12 ka excavation aur dressing complete hai."
+    "text": "Footing number F12 ka excavation aur dressing complete hai.",
+    "critical_fields": {
+      "quantities": [],
+      "units": [],
+      "materials": [],
+      "manpower": [],
+      "activities": ["excavation", "dressing"],
+      "locations_ids": ["Footing", "F12"]
+    }
   },
   {
     "id": "H14",
     "language_code": "en-IN",
-    "text": "Completed 45 square meter external plastering on Wing B."
+    "text": "Completed 45 square meter external plastering on Wing B.",
+    "critical_fields": {
+      "quantities": ["45"],
+      "units": ["square meter"],
+      "materials": [],
+      "manpower": [],
+      "activities": ["external plastering"],
+      "locations_ids": ["Wing B"]
+    }
   },
   {
     "id": "H15",
     "language_code": "hi-IN",
-    "text": "Aaj koi naya material receive nahi hua, sirf curing aur beam shuttering hui."
+    "text": "Aaj koi naya material receive nahi hua, sirf curing aur beam shuttering hui.",
+    "critical_fields": {
+      "quantities": [],
+      "units": [],
+      "materials": [],
+      "manpower": [],
+      "activities": ["curing", "beam shuttering"],
+      "locations_ids": []
+    }
   }
 ]

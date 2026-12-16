@@ -88,3 +88,10 @@ Done: created `.python-version` (`3.11`), `render.yaml`, `scripts/fetch_pdf_font
 Decisions: D23 (OFL Noto font fetch in Render build + Devanagari spans), D24 (`--workers 1` + `/tmp/sitesaathi.db` + `SEED_DEMO_ON_EMPTY=true`)
 Broke: see FAILURES F13 (fixed Noto GitHub URL), F14 (live Render deploy URL & phone HTTPS mic test pending user GitHub push + Render Dashboard setup)
 Next: push to GitHub, deploy on Render, run `python smoke_test.py <RENDER_URL>`, then Stage 8 upon approval
+
+## 2026-12-17 03:50 | Hinglish STT Evaluator & Live Sarvam Verification | 12 min
+Goal: upgrade `scripts/hinglish_stt_eval.py` to separate cross-script/number normalization from genuine critical-field mismatches, preserve raw transcripts and `H15` `"beam shutterin  ng"`, and run live 15-case synthetic Sarvam TTS->STT eval
+Done: added `critical_fields` to `tests/hinglish_stt_cases.json`; implemented deterministic Devanagari-to-Roman transliteration, reviewed equivalences, number word normalization (`45`/`forty five`, `3`/`तीन`, `5`/`पाँच`, `8`/`आठ`), 5-tier classification, and separate metrics in `scripts/hinglish_stt_eval.py`; added `tests/test_hinglish_eval.py` (`59 passed` in `pytest -q`); ran live 15-case Sarvam TTS->STT eval (`0.0%` exact, `93.3%` normalized, `100.0%` semantic-or-better, `25/25` critical qty/unit, `0` semantic mismatches in final run; `H2` produced `"6 helper-s"` and `H14` produced `"forty five"`)
+Decisions: kept `mode=codemix` unchanged; preserved earlier `H15` `"beam shutterin  ng"` glitch in `FAILURES.md` and unit tests
+Broke: see FAILURES F10 (closed synthetic), F15 (surface quirks & intermittent `H15` glitch logged)
+Next: Render deployment / Stage 8 human-voice testing upon user approval
