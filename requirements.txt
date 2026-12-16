@@ -5,4 +5,6 @@ python-dotenv
 python-multipart
 google-genai
 httpx
+reportlab
+pypdf
 pytest

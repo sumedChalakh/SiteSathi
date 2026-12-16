@@ -67,3 +67,10 @@ Done: verified `docs.sarvam.ai` specs; updated `.env.example`, `requirements.txt
 Decisions: D15 (`httpx.AsyncClient`), D16 (`saaras:v4` + `bulbul:v4-flash` + `browser` default), D17 (review transcript before sending to `/api/chat`)
 Broke: see FAILURES F10 (live Sarvam synthetic round-trip pending `SARVAM_API_KEY` in `.env`)
 Next: Stage 5 (report output: list, detail, PDF, WhatsApp text) upon approval
+
+## 2026-12-17 02:53 | Stage 5 | 15 min
+Goal: build DPR outputs — `/reports` list & `/reports/{id}` detail pages, ReportLab Platypus PDF export (`GET /api/reports/{id}/pdf`) with Devanagari support and per-page footer, and `format_whatsapp_text` + clipboard copy
+Done: installed `reportlab`, implemented `app/pdf.py` (shared display rules, `format_whatsapp_text`, `render_report_pdf` with XML escaping, Unicode font resolution, and multi-page footer), wired `/reports`, `/reports/{id}`, and `/api/reports/{id}/pdf` in `app/main.py`, created `static/reports.html` and `static/reports.js` (safe DOM `.textContent`, zero raw HTML injection), updated `static/index.html`, `static/app.js`, and `static/style.css` with Reports nav and View Report/PDF link, added `tests/test_pdf.py` and Stage 5 tests in `tests/test_api.py` (41 passed in `pytest -q`)
+Decisions: D18 (`reportlab` + `pypdf`), D19 (system Unicode/Devanagari font resolution + `PDF_FONT_PATH`)
+Broke: see FAILURES F11 (`Settings.pdf_font_path` missing default fixed)
+Next: Stage 6 (hardening and failure handling) upon approval

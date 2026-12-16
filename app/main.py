@@ -20,6 +20,7 @@ from app.db import (
     list_reports,
     save_chat_turn,
 )
+from app.pdf import render_report_pdf
 from app.schemas import (
     AgentResponse,
     ChatRequest,
@@ -80,8 +81,18 @@ def create_app(
 
     @fastapi_app.get("/")
     def index() -> FileResponse:
-        """Serve the single-page frontend."""
+        """Serve the single-page voice assistant frontend."""
         return FileResponse(static_dir / "index.html")
+
+    @fastapi_app.get("/reports")
+    def reports_page() -> FileResponse:
+        """Serve the saved DPR list page."""
+        return FileResponse(static_dir / "reports.html")
+
+    @fastapi_app.get("/reports/{report_id}")
+    def report_detail_page(report_id: int) -> FileResponse:
+        """Serve the saved DPR detail page."""
+        return FileResponse(static_dir / "reports.html")
 
     @fastapi_app.get("/health")
     def health() -> dict[str, str]:
@@ -228,12 +239,19 @@ def create_app(
         return record
 
     @fastapi_app.get("/api/reports/{report_id}/pdf")
-    def read_report_pdf(report_id: int) -> None:
-        """PDF export stub for Stage 2 (implemented with reportlab in Stage 5)."""
+    def read_report_pdf(report_id: int) -> Response:
+        """Render and download a saved DPR as a printable PDF."""
         record = get_report(fastapi_app.state.db_path, report_id)
         if record is None:
             raise HTTPException(status_code=404, detail=f"Report {report_id} not found.")
-        raise HTTPException(status_code=501, detail="PDF export is implemented in Stage 5")
+        settings = get_settings(db_path_override=fastapi_app.state.db_path)
+        pdf_bytes = render_report_pdf(record, font_path=settings.pdf_font_path)
+        filename = f"sitesaathi_dpr_{report_id}_{record.report_date.isoformat()}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     return fastapi_app
 

@@ -548,7 +548,14 @@ async function confirmCurrentReport() {
     appState.report = data.report;
     renderReport(appState.report);
 
-    els.savedBanner.textContent = `Saved Report #${data.report_id}. ${data.verification_note}`;
+    els.savedBanner.textContent = "";
+    const savedText = document.createElement("span");
+    savedText.textContent = `Saved Report #${data.report_id}. ${data.verification_note} `;
+    const viewLink = document.createElement("a");
+    viewLink.href = `/reports/${data.report_id}`;
+    viewLink.className = "saved-report-link";
+    viewLink.textContent = "View Report / PDF";
+    els.savedBanner.append(savedText, viewLink);
     els.savedBanner.hidden = false;
     els.verificationFooter.textContent = data.verification_note;
 

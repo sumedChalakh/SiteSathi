@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SiteSaathi — Saved DPRs</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand-row">
+        <div>
+          <h1>SiteSaathi Reports</h1>
+          <p id="pageSubtitle" class="subtitle">Saved Daily Progress Reports</p>
+        </div>
+        <a href="/" class="btn-secondary btn-compact nav-link">New DPR</a>
+      </div>
+    </header>
+
+    <div id="reportsBanner" class="status-banner" role="alert" hidden>
+      <span id="reportsBannerText"></span>
+    </div>
+
+    <main id="reportsContainer" class="content-area">
+      <p class="value-muted">Loading reports...</p>
+    </main>
+  </div>
+
+  <script src="/static/reports.js"></script>
+</body>
+</html>

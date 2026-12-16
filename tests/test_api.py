@@ -1,9 +1,11 @@
 """API endpoint tests using FastAPI TestClient and isolated tmp_path SQLite DBs."""
 
 from pathlib import Path
+import io
 import sqlite3
 
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from app.agent import agent_turn
 from app.main import create_app
@@ -204,9 +206,18 @@ def test_reports_list_detail_pdf_and_restart_persistence(tmp_path: Path) -> None
     missing_pdf = client2.get("/api/reports/9999/pdf")
     assert missing_pdf.status_code == 404
 
-    pdf_stub = client2.get(f"/api/reports/{report_id}/pdf")
-    assert pdf_stub.status_code == 501
-    assert pdf_stub.json()["detail"] == "PDF export is implemented in Stage 5"
+    pdf_resp = client2.get(f"/api/reports/{report_id}/pdf")
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.headers["content-type"] == "application/pdf"
+    assert "attachment;" in pdf_resp.headers["content-disposition"]
+    assert pdf_resp.content.startswith(b"%PDF-")
+
+    extracted = "\n".join(
+        page.extract_text() or ""
+        for page in PdfReader(io.BytesIO(pdf_resp.content)).pages
+    )
+    assert "Site Alpha" in extracted
+    assert VERIFICATION_NOTE in extracted
 
 
 def test_frontend_static_routes_and_session_read(tmp_path: Path) -> None:
@@ -280,3 +291,36 @@ def test_supervisor_receives_summary_before_confirm_enabled(tmp_path: Path) -> N
     js_text = client.get("/static/app.js").text
     assert 'const isConfirming = appState.state === "confirming";' in js_text
     assert "els.confirmActions.hidden = !isConfirming;" in js_text
+
+
+def test_reports_pages_newest_first_and_no_raw_html_injection(tmp_path: Path) -> None:
+    db_file = tmp_path / "reports_ui.db"
+    app = create_app(
+        db_path=db_file,
+        agent_turn_fn=_mock_agent_factory([_complete_turn_response(), _complete_turn_response()]),
+    )
+    client = TestClient(app)
+
+    # Create and confirm two reports to verify newest-first sorting.
+    ids = []
+    for _ in range(2):
+        sid = client.post("/api/session").json()["session_id"]
+        client.post("/api/chat", json={"session_id": sid, "message": "Slab casting Block A, 80 bags cement, 4 masons"})
+        ids.append(client.post("/api/confirm", json={"session_id": sid}).json()["report_id"])
+
+    listed = client.get("/api/reports").json()
+    assert [r["id"] for r in listed] == [ids[1], ids[0]]
+
+    list_page = client.get("/reports")
+    assert list_page.status_code == 200
+    assert "SiteSaathi Reports" in list_page.text
+    assert "/static/reports.js" in list_page.text
+
+    detail_page = client.get(f"/reports/{ids[0]}")
+    assert detail_page.status_code == 200
+    assert "/static/reports.js" in detail_page.text
+
+    reports_js = client.get("/static/reports.js").text
+    assert "innerHTML" not in reports_js
+    assert "Copy as WhatsApp text" in reports_js
+    assert "Download PDF" in reports_js
