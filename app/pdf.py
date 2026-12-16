@@ -31,6 +31,10 @@ CANDIDATE_UNICODE_FONTS = [
 _REGISTERED_FONT_CACHE: dict[str, str] = {}
 
 
+class PDFGenerationError(Exception):
+    """Raised when ReportLab fails to build a PDF document."""
+
+
 def format_number(value: float | int | None) -> str:
     """Format known numbers cleanly; return 'Not stated' for null."""
     if value is None:
@@ -279,5 +283,9 @@ def render_report_pdf(
         )
         canvas.restoreState()
 
-    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
-    return buffer.getvalue()
+    try:
+        doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+        return buffer.getvalue()
+    except Exception as exc:
+        logger.error("PDF generation failed for report %s: %s", record.id, type(exc).__name__)
+        raise PDFGenerationError("Failed to generate PDF for this report.") from exc

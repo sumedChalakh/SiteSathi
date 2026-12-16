@@ -324,3 +324,99 @@ def test_reports_pages_newest_first_and_no_raw_html_injection(tmp_path: Path) ->
     assert "innerHTML" not in reports_js
     assert "Copy as WhatsApp text" in reports_js
     assert "Download PDF" in reports_js
+
+
+def test_max_20_turns_cap_and_duplicate_client_turn_protection(tmp_path: Path) -> None:
+    db_file = tmp_path / "hardening_turns.db"
+    calls = {"count": 0}
+
+    def counting_agent(session: Session, user_text: str) -> tuple[Session, AgentResponse]:
+        calls["count"] += 1
+        return apply_agent_turn(session, user_text, _clarifying_turn_response())
+
+    app = create_app(db_path=db_file, agent_turn_fn=counting_agent)
+    client = TestClient(app)
+    sid = client.post("/api/session").json()["session_id"]
+
+    # Duplicate client_turn_id must execute the agent only once and insert only 2 turn rows.
+    r1 = client.post("/api/chat", json={"session_id": sid, "message": "Slab casting", "client_turn_id": "dup-1"})
+    r2 = client.post("/api/chat", json={"session_id": sid, "message": "Slab casting", "client_turn_id": "dup-1"})
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.json() == r2.json()
+    assert calls["count"] == 1
+    assert _count_rows(db_file, "turns") == 2
+
+    # Send 19 more distinct turns to reach the 20-turn cap.
+    for i in range(2, 21):
+        resp = client.post("/api/chat", json={"session_id": sid, "message": f"turn {i}", "client_turn_id": f"dup-{i}"})
+        assert resp.status_code == 200
+
+    # Turn 21 must be rejected with 409.
+    capped = client.post("/api/chat", json={"session_id": sid, "message": "turn 21", "client_turn_id": "dup-21"})
+    assert capped.status_code == 409
+    assert "Maximum 20 conversation turns" in capped.json()["detail"]
+
+
+def test_session_expiry_returns_410_while_saved_reports_stay_accessible(tmp_path: Path) -> None:
+    db_file = tmp_path / "expiry.db"
+    app = create_app(db_path=db_file, agent_turn_fn=_mock_agent_factory([_complete_turn_response()]))
+    client = TestClient(app)
+
+    sid_expired = client.post("/api/session").json()["session_id"]
+    # Backdate session creation by 48 hours (> 24h default expiry).
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("UPDATE sessions SET created_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (sid_expired,))
+    conn.commit()
+    conn.close()
+
+    expired_chat = client.post("/api/chat", json={"session_id": sid_expired, "message": "hello"})
+    assert expired_chat.status_code == 410
+    expired_confirm = client.post("/api/confirm", json={"session_id": sid_expired})
+    assert expired_confirm.status_code == 410
+
+    # Saved report remains readable and idempotent even after session timestamp ages out.
+    sid_saved = client.post("/api/session").json()["session_id"]
+    client.post("/api/chat", json={"session_id": sid_saved, "message": "complete"})
+    rid = client.post("/api/confirm", json={"session_id": sid_saved}).json()["report_id"]
+
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("UPDATE sessions SET created_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (sid_saved,))
+    conn.commit()
+    conn.close()
+
+    assert client.post("/api/confirm", json={"session_id": sid_saved}).status_code == 200
+    assert client.get(f"/api/reports/{rid}").status_code == 200
+
+
+def test_malformed_report_and_pdf_error_return_clean_500_json(monkeypatch, tmp_path: Path) -> None:
+    db_file = tmp_path / "malformed.db"
+    app = create_app(db_path=db_file, agent_turn_fn=_mock_agent_factory([_complete_turn_response()]))
+    client = TestClient(app)
+
+    sid = client.post("/api/session").json()["session_id"]
+    client.post("/api/chat", json={"session_id": sid, "message": "complete"})
+    rid = client.post("/api/confirm", json={"session_id": sid}).json()["report_id"]
+
+    # Simulate PDF builder failure cleanly without leaking tracebacks.
+    import app.main as main_mod
+    from app.pdf import PDFGenerationError
+
+    monkeypatch.setattr(
+        main_mod,
+        "render_report_pdf",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(PDFGenerationError("Failed to generate PDF for this report.")),
+    )
+    pdf_err = client.get(f"/api/reports/{rid}/pdf")
+    assert pdf_err.status_code == 500
+    assert pdf_err.json() == {"detail": "Failed to generate PDF for this report."}
+
+    # Corrupt stored report JSON and verify clean 500 JSON error.
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("UPDATE reports SET report_json = '{bad json' WHERE id = ?", (rid,))
+    conn.commit()
+    conn.close()
+
+    bad_read = client.get(f"/api/reports/{rid}")
+    assert bad_read.status_code == 500
+    assert "malformed" in bad_read.json()["detail"].lower()

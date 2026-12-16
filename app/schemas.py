@@ -95,6 +95,7 @@ class Session(BaseModel):
     state: ConversationState = "gathering"
     report: DailyReport = Field(default_factory=DailyReport)
     turns: list[Turn] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class SessionCreateResponse(BaseModel):
@@ -111,6 +112,7 @@ class ChatRequest(BaseModel):
 
     session_id: str
     message: str
+    client_turn_id: str | None = None
 
 
 class ChatResponse(BaseModel):

@@ -19,6 +19,40 @@ MAX_AUDIO_BYTES = 5 * 1024 * 1024  # 5 MB hard cap for <=28s push-to-talk audio
 MAX_TTS_CHARS = 2500
 RETRY_DELAY_SECONDS = 0.4
 
+SUPPORTED_AUDIO_EXTENSIONS = {
+    ".wav",
+    ".mp3",
+    ".aac",
+    ".aiff",
+    ".ogg",
+    ".opus",
+    ".flac",
+    ".mp4",
+    ".m4a",
+    ".amr",
+    ".wma",
+    ".webm",
+}
+SUPPORTED_AUDIO_CONTENT_TYPES = {
+    "audio/wav",
+    "audio/x-wav",
+    "audio/wave",
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/aac",
+    "audio/aiff",
+    "audio/ogg",
+    "application/ogg",
+    "audio/opus",
+    "audio/flac",
+    "audio/mp4",
+    "audio/m4a",
+    "audio/amr",
+    "audio/x-ms-wma",
+    "audio/webm",
+    "video/webm",
+}
+
 TTS_SPEAKER_BY_LANG = {
     "hi-IN": "kavya_hi_conversational",
     "en-IN": "simran_en_customer",
@@ -79,8 +113,10 @@ def validate_audio_upload(
     audio_bytes: bytes,
     duration_seconds: float | None,
     max_seconds: int,
+    filename: str | None = None,
+    content_type: str | None = None,
 ) -> None:
-    """Reject empty, oversized, or over-limit recordings before calling Sarvam."""
+    """Reject empty, unsupported, oversized, or over-limit recordings before calling Sarvam."""
     if len(audio_bytes) == 0:
         raise AudioValidationError(400, "Uploaded audio is empty.")
     if len(audio_bytes) > MAX_AUDIO_BYTES:
@@ -90,6 +126,18 @@ def validate_audio_upload(
             400,
             f"Recording exceeds the {max_seconds}-second limit.",
         )
+
+    ext = ""
+    if filename and "." in filename:
+        ext = "." + filename.rsplit(".", 1)[-1].lower()
+    mime = (content_type or "").split(";")[0].strip().lower()
+
+    # Reject explicitly unsupported formats while allowing browser MediaRecorder variants and generic streams with valid audio extensions.
+    if mime and mime != "application/octet-stream":
+        if mime not in SUPPORTED_AUDIO_CONTENT_TYPES and not mime.startswith("audio/"):
+            raise AudioValidationError(415, f"Unsupported audio content type: {mime}")
+    if ext and ext not in SUPPORTED_AUDIO_EXTENSIONS:
+        raise AudioValidationError(415, f"Unsupported audio file extension: {ext}")
 
 
 async def transcribe_with_sarvam(

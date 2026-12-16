@@ -1,26 +1,32 @@
 """FastAPI application factory and Stage 2 API endpoints."""
 
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
+import threading
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.agent import agent_turn
 from app.config import PROJECT_ROOT, Settings, get_settings
 from app.db import (
+    MalformedRecordError,
+    SessionExpiredError,
     SessionNotFoundError,
     confirm_and_save_report,
     create_session,
     get_report,
     get_session,
     init_db,
+    is_session_expired,
     list_reports,
     save_chat_turn,
 )
-from app.pdf import render_report_pdf
+from app.pdf import PDFGenerationError, render_report_pdf
 from app.schemas import (
     AgentResponse,
     ChatRequest,
@@ -44,9 +50,13 @@ from app.speech import (
 )
 from app.state import ConfirmConflictError
 
+logger = logging.getLogger(__name__)
+
 AgentTurnFn = Callable[[Session, str], tuple[Session, AgentResponse]]
 STTFn = Callable[[bytes, str, str, str, Settings], Awaitable[STTResponse]]
 TTSFn = Callable[[str, str, Settings], Awaitable[bytes]]
+
+MAX_CACHED_CHAT_RESPONSES = 200
 
 
 def create_app(
@@ -71,6 +81,31 @@ def create_app(
     fastapi_app.state.agent_turn_fn = turn_handler
     fastapi_app.state.stt_fn = stt_handler
     fastapi_app.state.tts_fn = tts_handler
+    fastapi_app.state.session_locks = {}
+    fastapi_app.state.session_locks_guard = threading.Lock()
+    fastapi_app.state.recent_chat_responses = OrderedDict()
+
+    def _get_session_lock(session_id: str) -> threading.Lock:
+        with fastapi_app.state.session_locks_guard:
+            lock = fastapi_app.state.session_locks.get(session_id)
+            if lock is None:
+                lock = threading.Lock()
+                fastapi_app.state.session_locks[session_id] = lock
+            return lock
+
+    @fastapi_app.exception_handler(MalformedRecordError)
+    async def malformed_record_handler(_request: Request, exc: MalformedRecordError) -> JSONResponse:
+        logger.error("Malformed stored record: %s", type(exc).__name__)
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+    @fastapi_app.exception_handler(PDFGenerationError)
+    async def pdf_error_handler(_request: Request, exc: PDFGenerationError) -> JSONResponse:
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+    @fastapi_app.exception_handler(Exception)
+    async def unexpected_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+        logger.error("Unhandled server exception: %s", type(exc).__name__)
+        return JSONResponse(status_code=500, content={"detail": "Internal server error."})
     # Initialize immediately when an explicit db_path is passed (e.g., pytest tmp_path);
     # default module-level app initializes on server startup in lifespan so imports stay side-effect free.
     if db_path is not None:
@@ -125,6 +160,8 @@ def create_app(
                 audio_bytes,
                 duration_seconds=duration_seconds,
                 max_seconds=settings.sarvam_max_audio_seconds,
+                filename=file.filename,
+                content_type=file.content_type,
             )
         except AudioValidationError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -178,40 +215,76 @@ def create_app(
     @fastapi_app.post("/api/chat", response_model=ChatResponse)
     def chat_turn(req: ChatRequest) -> ChatResponse:
         """Run one text turn for an active session and persist updated state + turns."""
-        try:
-            session = get_session(fastapi_app.state.db_path, req.session_id)
-        except SessionNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        settings = get_settings(db_path_override=fastapi_app.state.db_path)
+        lock = _get_session_lock(req.session_id)
 
-        if session.state == "saved":
-            raise HTTPException(
-                status_code=409,
-                detail="Session is already saved and cannot be modified.",
+        with lock:
+            cache_key = (req.session_id, req.client_turn_id) if req.client_turn_id else None
+            if cache_key and cache_key in fastapi_app.state.recent_chat_responses:
+                return fastapi_app.state.recent_chat_responses[cache_key]
+
+            try:
+                session = get_session(fastapi_app.state.db_path, req.session_id)
+            except SessionNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+            if is_session_expired(session.created_at, settings.session_expiry_hours):
+                raise HTTPException(
+                    status_code=410,
+                    detail="Session has expired. Please start a new session.",
+                )
+
+            if session.state == "saved":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Session is already saved and cannot be modified.",
+                )
+
+            user_turns = sum(1 for t in session.turns if t.role == "user")
+            if user_turns >= settings.max_session_turns:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Maximum {settings.max_session_turns} conversation turns reached for this session. "
+                        "Confirm the report or start a new session."
+                    ),
+                )
+
+            prev_turn_count = len(session.turns)
+            updated_session, agent_resp = fastapi_app.state.agent_turn_fn(session, req.message)
+            new_turns = updated_session.turns[prev_turn_count:]
+
+            save_chat_turn(fastapi_app.state.db_path, updated_session, new_turns)
+            response = ChatResponse(
+                session_id=updated_session.session_id,
+                reply=agent_resp.reply,
+                state=updated_session.state,
+                report=updated_session.report,
+                missing=agent_resp.missing,
             )
 
-        prev_turn_count = len(session.turns)
-        updated_session, agent_resp = fastapi_app.state.agent_turn_fn(session, req.message)
-        new_turns = updated_session.turns[prev_turn_count:]
+            if cache_key:
+                cache = fastapi_app.state.recent_chat_responses
+                cache[cache_key] = response
+                while len(cache) > MAX_CACHED_CHAT_RESPONSES:
+                    cache.popitem(last=False)
 
-        save_chat_turn(fastapi_app.state.db_path, updated_session, new_turns)
-        return ChatResponse(
-            session_id=updated_session.session_id,
-            reply=agent_resp.reply,
-            state=updated_session.state,
-            report=updated_session.report,
-            missing=agent_resp.missing,
-        )
+            return response
 
     @fastapi_app.post("/api/confirm", response_model=ConfirmResponse)
     def confirm_report(req: ConfirmRequest) -> ConfirmResponse:
         """Explicitly confirm and atomically persist a Daily Progress Report."""
+        settings = get_settings(db_path_override=fastapi_app.state.db_path)
         try:
             record, already_saved = confirm_and_save_report(
                 fastapi_app.state.db_path,
                 req.session_id,
+                expiry_hours=settings.session_expiry_hours,
             )
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except SessionExpiredError as exc:
+            raise HTTPException(status_code=410, detail=str(exc)) from exc
         except ConfirmConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 

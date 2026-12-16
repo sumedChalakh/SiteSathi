@@ -395,9 +395,16 @@ async function startNewSession() {
   }
 }
 
+function makeClientTurnId() {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") {
+    return window.crypto.randomUUID();
+  }
+  return `turn-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 async function submitChatTurn(
   message,
-  { appendUserBubble = true, expectedTurnCountBeforeSend = null } = {}
+  { appendUserBubble = true, expectedTurnCountBeforeSend = null, clientTurnId = null } = {}
 ) {
   const trimmed = message.trim();
   if (!trimmed || !appState.sessionId || appState.state === "saved" || appState.isBusy) {
@@ -408,6 +415,7 @@ async function submitChatTurn(
     expectedTurnCountBeforeSend !== null
       ? expectedTurnCountBeforeSend
       : appState.persistedTurnCount;
+  const turnToken = clientTurnId || makeClientTurnId();
 
   if (appendUserBubble) {
     appendBubble("user", trimmed);
@@ -423,7 +431,11 @@ async function submitChatTurn(
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: appState.sessionId, message: trimmed }),
+      body: JSON.stringify({
+        session_id: appState.sessionId,
+        message: trimmed,
+        client_turn_id: turnToken,
+      }),
     });
 
     if (!res.ok) {
@@ -447,6 +459,7 @@ async function submitChatTurn(
       type: "chat",
       message: trimmed,
       expectedTurnCountBeforeSend: expectedCount,
+      clientTurnId: turnToken,
     };
     showBanner("Network error sending your message. Check connection and tap Retry.", {
       isError: true,
@@ -516,6 +529,7 @@ async function retryPendingAction() {
     await submitChatTurn(pending.message, {
       appendUserBubble: false,
       expectedTurnCountBeforeSend: pending.expectedTurnCountBeforeSend,
+      clientTurnId: pending.clientTurnId,
     });
   }
 }

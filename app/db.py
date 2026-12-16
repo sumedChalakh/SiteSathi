@@ -13,6 +13,14 @@ class SessionNotFoundError(Exception):
     """Raised when a session ID does not exist in SQLite."""
 
 
+class SessionExpiredError(Exception):
+    """Raised when a session is older than the configured expiry window."""
+
+
+class MalformedRecordError(Exception):
+    """Raised when stored SQLite JSON/date fields cannot be parsed safely."""
+
+
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(
@@ -85,10 +93,24 @@ def init_db(db_path: Path) -> None:
         )
 
 
+def _parse_utc_datetime(raw_iso: str) -> datetime:
+    dt = datetime.fromisoformat(raw_iso)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def is_session_expired(created_at: datetime, expiry_hours: float, now: datetime | None = None) -> bool:
+    """Return True if session age exceeds expiry_hours."""
+    current = now or datetime.now(timezone.utc)
+    age_seconds = (current - created_at).total_seconds()
+    return age_seconds > expiry_hours * 3600.0
+
+
 def create_session(db_path: Path) -> Session:
     """Create and persist a new gathering session."""
     session = Session()
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = session.created_at.isoformat()
     with _write_tx(db_path) as conn:
         conn.execute(
             "INSERT INTO sessions (id, created_at, state, report_json) VALUES (?, ?, ?, ?)",
@@ -102,7 +124,7 @@ def get_session(db_path: Path, session_id: str) -> Session:
     conn = _connect(db_path)
     try:
         row = conn.execute(
-            "SELECT id, state, report_json FROM sessions WHERE id = ?",
+            "SELECT id, created_at, state, report_json FROM sessions WHERE id = ?",
             (session_id,),
         ).fetchone()
         if row is None:
@@ -115,21 +137,25 @@ def get_session(db_path: Path, session_id: str) -> Session:
     finally:
         conn.close()
 
-    turns = [
-        Turn(
-            role=t["role"],
-            text=t["text"],
-            state=t["state"],
-            created_at=datetime.fromisoformat(t["created_at"]),
+    try:
+        turns = [
+            Turn(
+                role=t["role"],
+                text=t["text"],
+                state=t["state"],
+                created_at=_parse_utc_datetime(t["created_at"]),
+            )
+            for t in turn_rows
+        ]
+        return Session(
+            session_id=row["id"],
+            state=row["state"],
+            report=DailyReport.model_validate_json(row["report_json"]),
+            turns=turns,
+            created_at=_parse_utc_datetime(row["created_at"]),
         )
-        for t in turn_rows
-    ]
-    return Session(
-        session_id=row["id"],
-        state=row["state"],
-        report=DailyReport.model_validate_json(row["report_json"]),
-        turns=turns,
-    )
+    except Exception as exc:
+        raise MalformedRecordError("Stored session data is malformed.") from exc
 
 
 def save_chat_turn(db_path: Path, session: Session, new_turns: list[Turn]) -> None:
@@ -156,25 +182,37 @@ def save_chat_turn(db_path: Path, session: Session, new_turns: list[Turn]) -> No
 
 
 def _row_to_report_record(row: sqlite3.Row) -> ReportRecord:
-    report = DailyReport.model_validate_json(row["report_json"])
+    try:
+        report = DailyReport.model_validate_json(row["report_json"])
+        report_date = (
+            datetime.fromisoformat(row["report_date"]).date()
+            if "T" in row["report_date"]
+            else datetime.strptime(row["report_date"], "%Y-%m-%d").date()
+        )
+        created_at = _parse_utc_datetime(row["created_at"])
+    except Exception as exc:
+        raise MalformedRecordError(f"Stored report {row['id']} is malformed.") from exc
+
     return ReportRecord(
         id=row["id"],
         session_id=row["session_id"],
-        report_date=datetime.fromisoformat(row["report_date"]).date()
-        if "T" in row["report_date"]
-        else report.report_date,
+        report_date=report_date,
         site_name=row["site_name"],
         report=report,
-        created_at=datetime.fromisoformat(row["created_at"]),
+        created_at=created_at,
         verification_note=VERIFICATION_NOTE,
     )
 
 
-def confirm_and_save_report(db_path: Path, session_id: str) -> tuple[ReportRecord, bool]:
+def confirm_and_save_report(
+    db_path: Path,
+    session_id: str,
+    expiry_hours: float = 24.0,
+) -> tuple[ReportRecord, bool]:
     """Atomically validate, save report, and mark session saved. Returns (record, already_saved)."""
     with _write_tx(db_path) as conn:
         session_row = conn.execute(
-            "SELECT id, state, report_json FROM sessions WHERE id = ?",
+            "SELECT id, created_at, state, report_json FROM sessions WHERE id = ?",
             (session_id,),
         ).fetchone()
         if session_row is None:
@@ -187,10 +225,20 @@ def confirm_and_save_report(db_path: Path, session_id: str) -> tuple[ReportRecor
         if existing_report is not None:
             return _row_to_report_record(existing_report), True
 
+        try:
+            created_at = _parse_utc_datetime(session_row["created_at"])
+            parsed_report = DailyReport.model_validate_json(session_row["report_json"])
+        except Exception as exc:
+            raise MalformedRecordError("Stored session data is malformed.") from exc
+
+        if is_session_expired(created_at, expiry_hours):
+            raise SessionExpiredError("Session has expired. Please start a new session.")
+
         session = Session(
             session_id=session_row["id"],
             state=session_row["state"],
-            report=DailyReport.model_validate_json(session_row["report_json"]),
+            report=parsed_report,
+            created_at=created_at,
         )
         validate_can_confirm(session)
 

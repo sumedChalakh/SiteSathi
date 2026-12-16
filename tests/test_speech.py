@@ -228,6 +228,66 @@ def test_tts_api_endpoint_fallback_and_char_limit(tmp_path: Path) -> None:
     assert too_long.status_code == 422
 
 
+def test_stt_rejects_unsupported_file_types_and_handles_silent_transcript(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "unsupported_audio.db")
+    client = TestClient(app)
+
+    bad_mime = client.post(
+        "/api/stt",
+        files={"file": ("notes.txt", b"hello world", "text/plain")},
+        data={"language_code": "hi-IN"},
+    )
+    assert bad_mime.status_code == 415
+
+    bad_ext = client.post(
+        "/api/stt",
+        files={"file": ("report.pdf", b"%PDF-1.4", "application/octet-stream")},
+        data={"language_code": "hi-IN"},
+    )
+    assert bad_ext.status_code == 415
+
+    def silent_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"transcript": "   ", "language_code": "hi-IN"})
+
+    settings = _sarvam_settings(tmp_path)
+    hc = httpx.AsyncClient(transport=httpx.MockTransport(silent_handler))
+    res = asyncio.run(transcribe_with_sarvam(b"silence", "silent.webm", "audio/webm", "hi-IN", settings, client=hc))
+    asyncio.run(hc.aclose())
+    assert res.transcript == ""
+    assert res.fallback_to_browser is False
+    assert "Empty transcript" in (res.reason or "")
+
+
+def test_tts_retry_policy_matches_429_timeout_vs_401_402(tmp_path: Path) -> None:
+    import pytest
+
+    calls_429 = {"count": 0}
+
+    def handler_429(_request: httpx.Request) -> httpx.Response:
+        calls_429["count"] += 1
+        return httpx.Response(429, json={"error": "rate limited"})
+
+    settings = _sarvam_settings(tmp_path)
+    c1 = httpx.AsyncClient(transport=httpx.MockTransport(handler_429))
+    with pytest.raises(SarvamFallbackError):
+        asyncio.run(synthesize_with_sarvam("Namaste", "hi-IN", settings, client=c1))
+    asyncio.run(c1.aclose())
+    assert calls_429["count"] == 2
+
+    for code in (401, 402):
+        calls = {"count": 0}
+
+        def non_retry(_request: httpx.Request, status=code) -> httpx.Response:
+            calls["count"] += 1
+            return httpx.Response(status, json={"error": "no retry"})
+
+        c2 = httpx.AsyncClient(transport=httpx.MockTransport(non_retry))
+        with pytest.raises(SarvamFallbackError):
+            asyncio.run(synthesize_with_sarvam("Namaste", "hi-IN", settings, client=c2))
+        asyncio.run(c2.aclose())
+        assert calls["count"] == 1
+
+
 def test_hinglish_test_set_has_15_construction_sentences() -> None:
     cases_path = Path("tests/hinglish_stt_cases.json")
     cases = json.loads(cases_path.read_text(encoding="utf-8"))

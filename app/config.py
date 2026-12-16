@@ -16,6 +16,8 @@ DEFAULT_SARVAM_STT_MODEL = "saaras:v4"
 DEFAULT_SARVAM_TTS_MODEL = "bulbul:v4-flash"
 DEFAULT_SARVAM_TIMEOUT_SECONDS = 15.0
 DEFAULT_SARVAM_MAX_AUDIO_SECONDS = 28
+DEFAULT_MAX_SESSION_TURNS = 20
+DEFAULT_SESSION_EXPIRY_HOURS = 24.0
 
 SpeechProvider = Literal["browser", "sarvam"]
 
@@ -36,6 +38,8 @@ class Settings:
     sarvam_timeout_seconds: float
     sarvam_max_audio_seconds: int
     pdf_font_path: str | None = None
+    max_session_turns: int = DEFAULT_MAX_SESSION_TURNS
+    session_expiry_hours: float = DEFAULT_SESSION_EXPIRY_HOURS
 
 
 def _parse_float(raw: str | None, default: float) -> float:
@@ -75,6 +79,8 @@ def get_settings(db_path_override: Path | str | None = None) -> Settings:
     sarvam_timeout = _parse_float(os.getenv("SARVAM_TIMEOUT_SECONDS"), DEFAULT_SARVAM_TIMEOUT_SECONDS)
     sarvam_max_audio = _parse_int(os.getenv("SARVAM_MAX_AUDIO_SECONDS"), DEFAULT_SARVAM_MAX_AUDIO_SECONDS)
     pdf_font_path = (os.getenv("PDF_FONT_PATH") or "").strip() or None
+    max_session_turns = max(1, _parse_int(os.getenv("MAX_SESSION_TURNS"), DEFAULT_MAX_SESSION_TURNS))
+    session_expiry_hours = max(0.01, _parse_float(os.getenv("SESSION_EXPIRY_HOURS"), DEFAULT_SESSION_EXPIRY_HOURS))
 
     return Settings(
         gemini_api_key=api_key,
@@ -89,6 +95,8 @@ def get_settings(db_path_override: Path | str | None = None) -> Settings:
         sarvam_timeout_seconds=sarvam_timeout,
         sarvam_max_audio_seconds=sarvam_max_audio,
         pdf_font_path=pdf_font_path,
+        max_session_turns=max_session_turns,
+        session_expiry_hours=session_expiry_hours,
     )
 
 

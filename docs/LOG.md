@@ -74,3 +74,10 @@ Done: installed `reportlab`, implemented `app/pdf.py` (shared display rules, `fo
 Decisions: D18 (`reportlab` + `pypdf`), D19 (system Unicode/Devanagari font resolution + `PDF_FONT_PATH`)
 Broke: see FAILURES F11 (`Settings.pdf_font_path` missing default fixed)
 Next: Stage 6 (hardening and failure handling) upon approval
+
+## 2026-12-17 02:59 | Stage 6 | 15 min
+Goal: harden external API failures, turn cap (20), session expiry, duplicate chat protection, unsupported/oversized audio, malformed records, PDF errors, and clean JSON error handling
+Done: added fast-fail on non-retryable Gemini `4xx` in `app/agent.py`; added supported audio MIME/extension checks (`415`) in `app/speech.py`; added `SessionExpiredError`/`MalformedRecordError` + `created_at` expiry in `app/db.py`; added `PDFGenerationError` in `app/pdf.py`; added 20-turn cap (`409`), session expiry (`410`), per-session lock + `client_turn_id` deduplication, and clean JSON exception handlers in `app/main.py`; wired `clientTurnId` in `static/app.js`; added Stage 6 regression tests across `test_agent_cases.py`, `test_speech.py`, and `test_api.py` (49 passed in `pytest -q`)
+Decisions: D20 (20-turn cap & 24h expiry), D21 (per-session lock + bounded `client_turn_id` cache), D22 (`415` audio validation + clean JSON error handlers)
+Broke: see FAILURES F12 (`monkeypatch.delenv` reloaded `.env` in `load_dotenv(override=False)`)
+Next: Stage 7 (Render deployment prep & `smoke_test.py`) upon approval

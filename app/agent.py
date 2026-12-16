@@ -95,6 +95,14 @@ def fallback_response(session: Session) -> AgentResponse:
     )
 
 
+def _is_non_retryable_error(exc: Exception) -> bool:
+    """Do not waste a retry on missing credentials or permanent 4xx client errors (except 429)."""
+    if isinstance(exc, RuntimeError) and "GEMINI_API_KEY" in str(exc):
+        return True
+    code = getattr(exc, "code", None)
+    return isinstance(code, int) and 400 <= code < 500 and code != 429
+
+
 def agent_turn(
     session: Session,
     user_text: str,
@@ -147,6 +155,8 @@ def agent_turn(
                 status,
                 type(exc).__name__,
             )
+            if _is_non_retryable_error(exc):
+                break
             retry_hint = None
 
     if parsed is None:

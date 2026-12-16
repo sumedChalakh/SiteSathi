@@ -279,3 +279,85 @@ def test_confirming_reply_uses_validated_backend_summary_not_llm_prose() -> None
     assert "80 bags cement" in resp.reply
     assert "4 mason" in resp.reply
     assert "slab casting (Block A)" in resp.reply
+
+
+def test_gemini_429_and_503_retry_once_then_fallback() -> None:
+    class FakeAPIError(Exception):
+        def __init__(self, code: int, status: str) -> None:
+            super().__init__(f"{code} {status}")
+            self.code = code
+            self.status = status
+
+    for code, status in ((429, "RESOURCE_EXHAUSTED"), (503, "UNAVAILABLE")):
+        calls = {"count": 0}
+
+        def failing_call(_p: str, _u: str, c=code, st=status) -> str:
+            calls["count"] += 1
+            raise FakeAPIError(c, st)
+
+        session = Session(state="gathering")
+        session, resp = agent_turn(session, "Aaj slab casting hui", llm_call=failing_call)
+        assert calls["count"] == 2
+        assert session.state == "gathering"
+        assert resp.is_unintelligible is True
+
+
+def test_gemini_401_does_not_retry_and_missing_key_falls_back(monkeypatch) -> None:
+    class FakeAuthError(Exception):
+        code = 401
+        status = "UNAUTHENTICATED"
+
+    calls = {"count": 0}
+
+    def auth_fail(_p: str, _u: str) -> str:
+        calls["count"] += 1
+        raise FakeAuthError("bad key")
+
+    session, resp = agent_turn(Session(state="gathering"), "Slab casting", llm_call=auth_fail)
+    assert calls["count"] == 1
+    assert session.state == "gathering"
+    assert resp.is_unintelligible is True
+
+    # Use empty string instead of delenv so load_dotenv(override=False) does not reload .env.
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    session2, resp2 = agent_turn(Session(state="clarifying"), "80 bags cement")
+    assert session2.state == "clarifying"
+    assert resp2.is_unintelligible is True
+
+
+def test_unclear_quantity_followup_fills_existing_material_without_duplicate() -> None:
+    t1 = json.dumps(
+        {
+            "reply": "Cement kitne bags ya kg laga?",
+            "state": "clarifying",
+            "report": {
+                "materials": [{"name": "cement", "quantity": None, "unit": None, "movement": "consumed"}],
+                "materials_status": "reported",
+            },
+            "missing": ["materials.cement.quantity", "materials.cement.unit"],
+            "clarification_needed": True,
+        }
+    )
+    t2 = json.dumps(
+        {
+            "reply": "50 bags cement note kiya. Aaj kya kaam hua?",
+            "state": "clarifying",
+            "report": {
+                "materials": [{"name": "cement", "quantity": 50, "unit": "bags", "movement": None}],
+                "materials_status": "reported",
+            },
+            "missing": ["work_done", "manpower"],
+            "clarification_needed": False,
+        }
+    )
+    caller, _ = _make_mock_llm([t1, t2])
+    session = Session()
+
+    session, _ = agent_turn(session, "Cement kaafi laga", llm_call=caller)
+    assert session.report.materials[0].quantity is None
+
+    session, _ = agent_turn(session, "50 bags", llm_call=caller)
+    assert len(session.report.materials) == 1
+    assert session.report.materials[0].quantity == 50
+    assert session.report.materials[0].unit == "bags"
+    assert session.report.materials[0].movement == "consumed"
