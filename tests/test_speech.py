@@ -13,6 +13,7 @@ from app.main import create_app
 from app.speech import (
     MAX_AUDIO_BYTES,
     SarvamFallbackError,
+    normalize_upload_content_type,
     synthesize_with_sarvam,
     transcribe_with_sarvam,
 )
@@ -393,6 +394,68 @@ def test_tts_retry_policy_matches_429_timeout_vs_401_402(tmp_path: Path) -> None
             asyncio.run(synthesize_with_sarvam("Namaste", "hi-IN", settings, client=c2))
         asyncio.run(c2.aclose())
         assert calls["count"] == 1
+
+
+def test_stt_strips_codecs_parameter_from_mediarecorder_mime_type(tmp_path: Path) -> None:
+    assert normalize_upload_content_type("audio/webm;codecs=opus") == "audio/webm"
+    assert normalize_upload_content_type("audio/m4a") == "audio/x-m4a"
+    assert normalize_upload_content_type("application/ogg") == "audio/ogg"
+
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = request.content.decode("utf-8", errors="ignore")
+        return httpx.Response(200, json={"transcript": "Slab casting hua", "language_code": "hi-IN"})
+
+    settings = _sarvam_settings(tmp_path)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    res = asyncio.run(
+        transcribe_with_sarvam(
+            b"webm-bytes",
+            "recording.webm",
+            "audio/webm;codecs=opus",
+            "hi-IN",
+            settings,
+            client=client,
+        )
+    )
+    asyncio.run(client.aclose())
+
+    assert res.fallback_to_browser is False
+    assert res.transcript == "Slab casting hua"
+    assert "audio/webm;codecs=opus" not in captured["body"]
+    assert "Content-Type: audio/webm" in captured["body"]
+
+
+def test_stt_error_categories_and_key_sanitization(tmp_path: Path) -> None:
+    expected_snippets = {
+        401: "authentication failed (HTTP 401)",
+        402: "insufficient credits (HTTP 402)",
+        403: "permission denied (HTTP 403)",
+        400: "invalid request (HTTP 400)",
+        404: "not found (HTTP 404)",
+        415: "unsupported audio format (HTTP 415)",
+        429: "rate limit exceeded (HTTP 429)",
+        503: "upstream server error (HTTP 503)",
+    }
+
+    settings = _sarvam_settings(tmp_path, key="secret-sarvam-xyz")
+    for status, expected in expected_snippets.items():
+        def handler(_req: httpx.Request, code=status) -> httpx.Response:
+            return httpx.Response(
+                code,
+                json={"error": {"message": f"Upstream failed with key secret-sarvam-xyz on {code}"}},
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        res = asyncio.run(
+            transcribe_with_sarvam(b"audio", "a.webm", "audio/webm", "hi-IN", settings, client=client)
+        )
+        asyncio.run(client.aclose())
+
+        assert res.fallback_to_browser is True
+        assert expected in (res.reason or "")
+        assert "secret-sarvam-xyz" not in (res.reason or "")
 
 
 def test_hinglish_test_set_has_15_construction_sentences() -> None:

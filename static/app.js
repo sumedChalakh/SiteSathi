@@ -287,6 +287,10 @@ async function speakReply(text) {
       }),
     });
     if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      if (errData.detail) {
+        console.warn("Sarvam TTS fallback:", errData.detail);
+      }
       speakWithBrowser(text);
       return;
     }
@@ -637,10 +641,11 @@ async function uploadSarvamAudio(blob, durationSeconds) {
       // Do not attempt to transcribe the MediaRecorder blob with SpeechRecognition;
       // prompt the supervisor to speak again using browser voice or type below.
       appState.sarvamSttActive = false;
+      const reasonPrefix = data.reason ? `${data.reason} ` : "";
       showBanner(
         appState.browserSpeechSupported
-          ? "Sarvam voice unavailable. Tap Speak again for browser voice, or type below."
-          : "Sarvam voice unavailable. Please type your update below.",
+          ? `${reasonPrefix}Tap Speak again for browser voice, or type below.`
+          : `${reasonPrefix}Please type your update below.`,
         { isError: false }
       );
       return;
@@ -702,7 +707,8 @@ async function toggleSarvamRecording() {
     recorder.onstop = () => {
       appState.isListening = false;
       const durationSeconds = Math.max(0, (Date.now() - appState.recordingStartMs) / 1000);
-      const recordedType = recorder.mimeType || "audio/webm";
+      // Strip MIME parameters like ';codecs=opus' so Sarvam's strict Content-Type allowlist accepts WebM uploads.
+      const recordedType = (recorder.mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
       const blob = new Blob(appState.audioChunks, { type: recordedType });
       appState.audioChunks = [];
       appState.mediaRecorder = null;

@@ -104,8 +104,61 @@ def normalize_language_code(language_code: str | None) -> str:
     return "hi-IN"
 
 
+def normalize_upload_content_type(content_type: str | None) -> str:
+    """Strip MIME parameters (like ';codecs=opus') and map aliases to Sarvam's allowlist."""
+    base_mime = (content_type or "").split(";", 1)[0].strip().lower()
+    if base_mime == "audio/m4a":
+        return "audio/x-m4a"
+    if base_mime == "application/ogg":
+        return "audio/ogg"
+    return base_mime or "audio/webm"
+
+
+def _sanitize_provider_error(resp: httpx.Response, secret_key: str | None) -> str:
+    """Extract a short provider error message without exposing credentials."""
+    raw_msg = ""
+    try:
+        payload = resp.json()
+        err = payload.get("error")
+        if isinstance(err, dict):
+            raw_msg = str(err.get("message") or "")
+        elif isinstance(err, str):
+            raw_msg = err
+        if not raw_msg:
+            raw_msg = str(payload.get("detail") or payload.get("message") or "")
+    except ValueError:
+        raw_msg = resp.text or ""
+
+    cleaned = " ".join(raw_msg.split())[:220]
+    if secret_key:
+        cleaned = cleaned.replace(secret_key, "[REDACTED]")
+    return cleaned
+
+
+def _classify_http_error(operation: str, status_code: int, provider_msg: str) -> tuple[str, str]:
+    """Return (error_category, safe_user_reason) for Sarvam HTTP failures."""
+    suffix = f" ({provider_msg})" if provider_msg else ""
+    if status_code == 401:
+        return "auth_failed", f"Sarvam {operation} authentication failed (HTTP 401)."
+    if status_code == 402:
+        return "insufficient_credits", f"Sarvam {operation} insufficient credits (HTTP 402)."
+    if status_code == 403:
+        return "permission_denied", f"Sarvam {operation} permission denied (HTTP 403)."
+    if status_code == 400:
+        return "invalid_request", f"Sarvam {operation} invalid request (HTTP 400){suffix}."
+    if status_code == 404:
+        return "not_found", f"Sarvam {operation} endpoint or model not found (HTTP 404){suffix}."
+    if status_code == 415:
+        return "unsupported_audio", f"Sarvam {operation} unsupported audio format (HTTP 415){suffix}."
+    if status_code == 429:
+        return "rate_limit", f"Sarvam {operation} rate limit exceeded (HTTP 429)."
+    if 500 <= status_code < 600:
+        return "server_error", f"Sarvam {operation} upstream server error (HTTP {status_code})."
+    return "http_error", f"Sarvam {operation} error (HTTP {status_code}){suffix}."
+
+
 def _is_retryable_status(status_code: int) -> bool:
-    """Retry only on rate limit (429) or server errors (5xx), never 400/401/402/403."""
+    """Retry only on rate limit (429) or server errors (5xx), never 400/401/402/403/404/415."""
     return status_code == 429 or 500 <= status_code < 600
 
 
@@ -151,13 +204,22 @@ async def transcribe_with_sarvam(
     """Call Sarvam saaras:v4 in codemix mode with 1 bounded retry on transient errors."""
     lang = normalize_language_code(language_code)
 
-    if settings.speech_provider != "sarvam" or not settings.sarvam_api_key:
+    if settings.speech_provider != "sarvam":
         return STTResponse(
             transcript=None,
             language_code=lang,
             provider="browser",
             fallback_to_browser=True,
-            reason="Sarvam STT is not active or API key is missing.",
+            reason="Speech provider is set to browser mode.",
+        )
+    if not settings.sarvam_api_key:
+        logger.warning("Sarvam STT skipped: category=missing_api_key")
+        return STTResponse(
+            transcript=None,
+            language_code=lang,
+            provider="browser",
+            fallback_to_browser=True,
+            reason="Sarvam API key is missing.",
         )
 
     headers = {"api-subscription-key": settings.sarvam_api_key}
@@ -167,6 +229,7 @@ async def transcribe_with_sarvam(
         "language_code": lang,
         "keyterms": json.dumps(CONSTRUCTION_KEYTERMS),
     }
+    upload_mime = normalize_upload_content_type(content_type)
 
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=settings.sarvam_timeout_seconds)
@@ -179,7 +242,7 @@ async def transcribe_with_sarvam(
                     "file": (
                         filename or "recording.webm",
                         audio_bytes,
-                        content_type or "audio/webm",
+                        upload_mime,
                     )
                 }
                 resp = await http.post(
@@ -188,9 +251,26 @@ async def transcribe_with_sarvam(
                     data=form_data,
                     files=files,
                 )
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
-                last_reason = f"Sarvam STT transient error ({type(exc).__name__})."
-                logger.warning("Sarvam STT attempt %d failed: %s", attempt + 1, type(exc).__name__)
+            except httpx.TimeoutException as exc:
+                last_reason = "Sarvam STT network timeout."
+                logger.warning(
+                    "Sarvam STT failed: attempt=%d category=network_timeout retries=%d exc=%s",
+                    attempt + 1,
+                    attempt,
+                    type(exc).__name__,
+                )
+                if attempt == 0:
+                    await asyncio.sleep(RETRY_DELAY_SECONDS)
+                    continue
+                break
+            except httpx.TransportError as exc:
+                last_reason = f"Sarvam STT network error ({type(exc).__name__})."
+                logger.warning(
+                    "Sarvam STT failed: attempt=%d category=network_error retries=%d exc=%s",
+                    attempt + 1,
+                    attempt,
+                    type(exc).__name__,
+                )
                 if attempt == 0:
                     await asyncio.sleep(RETRY_DELAY_SECONDS)
                     continue
@@ -201,7 +281,7 @@ async def transcribe_with_sarvam(
                     data = resp.json()
                 except ValueError:
                     last_reason = "Sarvam STT returned invalid JSON."
-                    logger.warning("Sarvam STT returned non-JSON response")
+                    logger.warning("Sarvam STT failed: attempt=%d category=invalid_json", attempt + 1)
                     break
                 transcript = (data.get("transcript") or "").strip()
                 detected_lang = data.get("language_code") or lang
@@ -220,12 +300,20 @@ async def transcribe_with_sarvam(
                     fallback_to_browser=False,
                 )
 
-            last_reason = f"Sarvam STT error (HTTP {resp.status_code})."
-            logger.warning("Sarvam STT attempt %d HTTP %d", attempt + 1, resp.status_code)
+            provider_msg = _sanitize_provider_error(resp, settings.sarvam_api_key)
+            category, last_reason = _classify_http_error("STT", resp.status_code, provider_msg)
+            logger.warning(
+                "Sarvam STT failed: attempt=%d status=%d category=%s retries=%d detail=%s",
+                attempt + 1,
+                resp.status_code,
+                category,
+                attempt,
+                provider_msg or "-",
+            )
             if _is_retryable_status(resp.status_code) and attempt == 0:
                 await asyncio.sleep(RETRY_DELAY_SECONDS)
                 continue
-            # Never retry 401/402/403/400 or other non-retryable client errors.
+            # Never retry 400/401/402/403/404/415 or other non-retryable client errors.
             break
     finally:
         if owns_client:
@@ -253,8 +341,11 @@ async def synthesize_with_sarvam(
     if len(cleaned) > MAX_TTS_CHARS:
         raise AudioValidationError(400, f"TTS text exceeds {MAX_TTS_CHARS} characters.")
 
-    if settings.speech_provider != "sarvam" or not settings.sarvam_api_key:
-        raise SarvamFallbackError("Sarvam TTS is not active or API key is missing.")
+    if settings.speech_provider != "sarvam":
+        raise SarvamFallbackError("Speech provider is set to browser mode.")
+    if not settings.sarvam_api_key:
+        logger.warning("Sarvam TTS skipped: category=missing_api_key")
+        raise SarvamFallbackError("Sarvam API key is missing.")
 
     lang = normalize_language_code(language_code)
     speaker = TTS_SPEAKER_BY_LANG[lang]
@@ -278,9 +369,26 @@ async def synthesize_with_sarvam(
         for attempt in range(2):
             try:
                 resp = await http.post(SARVAM_TTS_URL, headers=headers, json=payload)
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
-                last_reason = f"Sarvam TTS transient error ({type(exc).__name__})."
-                logger.warning("Sarvam TTS attempt %d failed: %s", attempt + 1, type(exc).__name__)
+            except httpx.TimeoutException as exc:
+                last_reason = "Sarvam TTS network timeout."
+                logger.warning(
+                    "Sarvam TTS failed: attempt=%d category=network_timeout retries=%d exc=%s",
+                    attempt + 1,
+                    attempt,
+                    type(exc).__name__,
+                )
+                if attempt == 0:
+                    await asyncio.sleep(RETRY_DELAY_SECONDS)
+                    continue
+                break
+            except httpx.TransportError as exc:
+                last_reason = f"Sarvam TTS network error ({type(exc).__name__})."
+                logger.warning(
+                    "Sarvam TTS failed: attempt=%d category=network_error retries=%d exc=%s",
+                    attempt + 1,
+                    attempt,
+                    type(exc).__name__,
+                )
                 if attempt == 0:
                     await asyncio.sleep(RETRY_DELAY_SECONDS)
                     continue
@@ -294,11 +402,19 @@ async def synthesize_with_sarvam(
                         raise SarvamFallbackError("Sarvam TTS returned no audio data.")
                     return base64.b64decode(audios[0], validate=True)
                 except (ValueError, binascii.Error) as exc:
-                    logger.warning("Sarvam TTS returned invalid audio payload: %s", type(exc).__name__)
+                    logger.warning("Sarvam TTS failed: attempt=%d category=invalid_audio_payload exc=%s", attempt + 1, type(exc).__name__)
                     raise SarvamFallbackError("Sarvam TTS returned invalid audio payload.") from exc
 
-            last_reason = f"Sarvam TTS error (HTTP {resp.status_code})."
-            logger.warning("Sarvam TTS attempt %d HTTP %d", attempt + 1, resp.status_code)
+            provider_msg = _sanitize_provider_error(resp, settings.sarvam_api_key)
+            category, last_reason = _classify_http_error("TTS", resp.status_code, provider_msg)
+            logger.warning(
+                "Sarvam TTS failed: attempt=%d status=%d category=%s retries=%d detail=%s",
+                attempt + 1,
+                resp.status_code,
+                category,
+                attempt,
+                provider_msg or "-",
+            )
             if _is_retryable_status(resp.status_code) and attempt == 0:
                 await asyncio.sleep(RETRY_DELAY_SECONDS)
                 continue

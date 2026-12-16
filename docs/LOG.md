@@ -102,3 +102,10 @@ Done: inspected `config.py`, `render.yaml`, `.env.example`, `speech.py`, `main.p
 Decisions: D25 (`SPEECH_PROVIDER=sarvam` in `render.yaml` & `.env.example` with automatic browser fallback)
 Broke: see FAILURES F16
 Next: push to GitHub, verify Render env vars, and proceed to Stage 8 upon approval
+
+## 2026-12-17 04:08 | Sarvam MediaRecorder MIME Fix & Diagnostics | 12 min
+Goal: diagnose why `POST /api/stt` triggered `"Sarvam voice unavailable"` on local and Render even with `SARVAM_API_KEY` configured
+Done: verified `SPEECH_PROVIDER=sarvam` & `bulbul:v4-flash` TTS worked locally, isolated Sarvam STT `HTTP 400 Invalid file type: audio/webm;codecs=opus`; added `normalize_upload_content_type` in `app/speech.py` and base MIME stripping in `static/app.js`; added categorized sanitized error logging (`401`/`402`/`403`/`400`/`404`/`415`/`429`/`5xx`/timeout) and surfaced `data.reason` in UI; verified `pytest -q` (63 passed) and full live TTS -> STT (`audio/webm;codecs=opus`) -> Gemini -> TTS -> Confirm flow
+Decisions: keep `saaras:v4` (`mode=codemix`) and `bulbul:v4-flash` unchanged
+Broke: see FAILURES F17
+Next: push `main` to GitHub, redeploy on Render, verify `/api/speech/config` and mic on live HTTPS URL, then Stage 8 upon approval
