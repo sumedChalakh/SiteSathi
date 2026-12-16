@@ -1,0 +1,22 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Local prompt/build planning doc
+*.docx
+
+# OS / Editor
+.DS_Store
+Thumbs.db
