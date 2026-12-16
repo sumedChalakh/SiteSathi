@@ -1,10 +1,11 @@
-// SiteSaathi Stage 3 frontend: tap-to-talk Web Speech, text fallback, review card, safe retry.
+// SiteSaathi Stage 4 frontend: provider-switched Sarvam STT/TTS + browser Web Speech fallback.
 
 const SpeechRecognitionCtor =
   window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
 const els = {
   stateBadge: document.getElementById("stateBadge"),
+  speechModeLabel: document.getElementById("speechModeLabel"),
   langSelect: document.getElementById("langSelect"),
   ttsToggleBtn: document.getElementById("ttsToggleBtn"),
   newSessionBtn: document.getElementById("newSessionBtn"),
@@ -40,8 +41,22 @@ const appState = {
   ttsEnabled: true,
   isBusy: false,
   isListening: false,
-  speechSupported: Boolean(SpeechRecognitionCtor),
+  speechProvider: "browser",
+  sarvamSttActive: false,
+  sarvamTtsActive: false,
+  maxAudioSeconds: 28,
+  browserSpeechSupported: Boolean(SpeechRecognitionCtor),
+  mediaRecorderSupported: Boolean(
+    window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+  ),
   recognition: null,
+  mediaRecorder: null,
+  mediaStream: null,
+  audioChunks: [],
+  recordingStartMs: 0,
+  countdownTimer: null,
+  remainingSeconds: 28,
+  currentAudio: null,
   finalTranscript: "",
   interimTranscript: "",
   speechErrorShown: false,
@@ -168,9 +183,20 @@ function renderReport(report) {
   }
 }
 
+function activeVoiceLabel() {
+  if (appState.sarvamSttActive) {
+    return "Speech: sarvam";
+  }
+  if (appState.browserSpeechSupported) {
+    return "Speech: browser";
+  }
+  return "Speech: text only";
+}
+
 function updateControls() {
   els.stateBadge.textContent = appState.state;
   els.stateBadge.className = `state-badge state-${appState.state}`;
+  els.speechModeLabel.textContent = activeVoiceLabel();
   els.reviewStatusText.textContent =
     appState.state === "saved"
       ? "Saved"
@@ -180,6 +206,7 @@ function updateControls() {
 
   const isConfirming = appState.state === "confirming";
   const isSaved = appState.state === "saved";
+  const canUseMic = appState.sarvamSttActive || appState.browserSpeechSupported;
 
   // Confirm and Correct appear ONLY in confirming state.
   els.confirmActions.hidden = !isConfirming;
@@ -190,13 +217,15 @@ function updateControls() {
   els.textInput.disabled = appState.isBusy || isSaved;
   els.sendBtn.disabled = appState.isBusy || isSaved;
 
-  if (!appState.speechSupported) {
+  if (!canUseMic) {
     els.pttBtn.disabled = true;
     els.pttBtn.textContent = "Voice Not Supported Here";
     els.pttBtn.classList.remove("is-listening");
   } else if (appState.isListening) {
     els.pttBtn.disabled = false;
-    els.pttBtn.textContent = "Listening... Tap to stop";
+    els.pttBtn.textContent = appState.sarvamSttActive
+      ? `Listening (${appState.remainingSeconds}s)... Tap to stop`
+      : "Listening... Tap to stop";
     els.pttBtn.classList.add("is-listening");
   } else {
     els.pttBtn.disabled = appState.isBusy || isSaved || !appState.sessionId;
@@ -205,7 +234,7 @@ function updateControls() {
   }
 }
 
-function speakReply(text) {
+function speakWithBrowser(text) {
   if (!appState.ttsEnabled || !("speechSynthesis" in window) || !text) {
     return;
   }
@@ -227,6 +256,96 @@ function speakReply(text) {
   }
 }
 
+function stopCurrentPlayback() {
+  if (appState.currentAudio) {
+    appState.currentAudio.pause();
+    appState.currentAudio = null;
+  }
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+async function speakReply(text) {
+  if (!appState.ttsEnabled || !text) {
+    return;
+  }
+  stopCurrentPlayback();
+
+  if (!appState.sarvamTtsActive) {
+    speakWithBrowser(text);
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        language_code: els.langSelect.value,
+      }),
+    });
+    if (!res.ok) {
+      speakWithBrowser(text);
+      return;
+    }
+    const blob = await res.blob();
+    const audioUrl = URL.createObjectURL(blob);
+    const audio = new Audio(audioUrl);
+    appState.currentAudio = audio;
+    audio.onended = () => {
+      URL.revokeObjectURL(audioUrl);
+      if (appState.currentAudio === audio) {
+        appState.currentAudio = null;
+      }
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(audioUrl);
+      speakWithBrowser(text);
+    };
+    await audio.play();
+  } catch {
+    speakWithBrowser(text);
+  }
+}
+
+async function loadSpeechConfig() {
+  try {
+    const res = await fetch("/api/speech/config");
+    if (!res.ok) {
+      return;
+    }
+    const cfg = await res.json();
+    appState.speechProvider = cfg.speech_provider;
+    appState.maxAudioSeconds = cfg.max_audio_seconds || 28;
+    appState.remainingSeconds = appState.maxAudioSeconds;
+
+    if (cfg.speech_provider === "sarvam" && cfg.sarvam_available) {
+      appState.sarvamSttActive = appState.mediaRecorderSupported;
+      appState.sarvamTtsActive = true;
+    } else {
+      appState.sarvamSttActive = false;
+      appState.sarvamTtsActive = false;
+    }
+  } catch {
+    appState.sarvamSttActive = false;
+    appState.sarvamTtsActive = false;
+  }
+}
+
+function presentTranscriptForReview(transcript) {
+  els.textInput.value = transcript;
+  els.transcriptBox.hidden = false;
+  els.transcriptText.textContent = `${transcript} (Review/edit below and tap Send)`;
+  els.textInput.focus();
+}
+
+function clearTranscriptPreview() {
+  els.transcriptBox.hidden = true;
+  els.transcriptText.textContent = "";
+}
+
 async function startNewSession() {
   appState.isBusy = true;
   appState.pendingAction = null;
@@ -234,6 +353,7 @@ async function startNewSession() {
   els.savedBanner.textContent = "";
   els.chatLog.innerHTML = "";
   els.textInput.placeholder = "Type progress or correction...";
+  clearTranscriptPreview();
   clearBanner();
   updateControls();
 
@@ -252,9 +372,14 @@ async function startNewSession() {
     appendBubble("assistant", data.greeting);
     speakReply(data.greeting);
 
-    if (!appState.speechSupported) {
+    if (!appState.sarvamSttActive && !appState.browserSpeechSupported) {
       showBanner(
         "Voice input is not supported in this browser. Use the text box below.",
+        { isError: false }
+      );
+    } else if (appState.speechProvider === "sarvam" && !appState.sarvamTtsActive) {
+      showBanner(
+        "Sarvam API key unavailable. Using browser voice fallback and text input.",
         { isError: false }
       );
     }
@@ -270,7 +395,10 @@ async function startNewSession() {
   }
 }
 
-async function submitChatTurn(message, { appendUserBubble = true, expectedTurnCountBeforeSend = null } = {}) {
+async function submitChatTurn(
+  message,
+  { appendUserBubble = true, expectedTurnCountBeforeSend = null } = {}
+) {
   const trimmed = message.trim();
   if (!trimmed || !appState.sessionId || appState.state === "saved" || appState.isBusy) {
     return;
@@ -287,6 +415,7 @@ async function submitChatTurn(message, { appendUserBubble = true, expectedTurnCo
 
   appState.isBusy = true;
   appState.pendingAction = null;
+  clearTranscriptPreview();
   clearBanner();
   updateControls();
 
@@ -319,7 +448,7 @@ async function submitChatTurn(message, { appendUserBubble = true, expectedTurnCo
       message: trimmed,
       expectedTurnCountBeforeSend: expectedCount,
     };
-    showBanner("Network error sending your message. Tap Retry to check and recover safely.", {
+    showBanner("Network error sending your message. Check connection and tap Retry.", {
       isError: true,
       allowRetry: true,
     });
@@ -438,13 +567,163 @@ async function confirmCurrentReport() {
   }
 }
 
-function setupSpeechRecognition() {
-  if (!SpeechRecognitionCtor) {
+function stopMediaRecordingCleanup() {
+  if (appState.countdownTimer) {
+    clearInterval(appState.countdownTimer);
+    appState.countdownTimer = null;
+  }
+  if (appState.mediaStream) {
+    appState.mediaStream.getTracks().forEach((track) => track.stop());
+    appState.mediaStream = null;
+  }
+}
+
+async function uploadSarvamAudio(blob, durationSeconds) {
+  if (!blob || blob.size === 0 || durationSeconds < 0.2) {
+    showBanner("No audio captured. Tap to speak again or type below.", { isError: false });
+    return;
+  }
+
+  appState.isBusy = true;
+  clearBanner();
+  els.transcriptBox.hidden = false;
+  els.transcriptText.textContent = "Transcribing audio...";
+  updateControls();
+
+  try {
+    const formData = new FormData();
+    formData.append("file", blob, "recording.webm");
+    formData.append("language_code", els.langSelect.value);
+    formData.append("duration_seconds", durationSeconds.toFixed(2));
+
+    const res = await fetch("/api/stt", {
+      method: "POST",
+      body: formData,
+    });
+
+    if (!res.ok) {
+      clearTranscriptPreview();
+      const errData = await res.json().catch(() => ({}));
+      showBanner(errData.detail || `Audio rejected (${res.status}). Please try again.`, {
+        isError: true,
+      });
+      return;
+    }
+
+    const data = await res.json();
+    if (data.fallback_to_browser) {
+      clearTranscriptPreview();
+      // Do not attempt to transcribe the MediaRecorder blob with SpeechRecognition;
+      // prompt the supervisor to speak again using browser voice or type below.
+      appState.sarvamSttActive = false;
+      showBanner(
+        appState.browserSpeechSupported
+          ? "Sarvam voice unavailable. Tap Speak again for browser voice, or type below."
+          : "Sarvam voice unavailable. Please type your update below.",
+        { isError: false }
+      );
+      return;
+    }
+
+    const transcript = (data.transcript || "").trim();
+    if (!transcript) {
+      clearTranscriptPreview();
+      showBanner("No clear speech detected. Tap to speak again or type below.", {
+        isError: false,
+      });
+      return;
+    }
+
+    presentTranscriptForReview(transcript);
+  } catch {
+    clearTranscriptPreview();
+    appState.sarvamSttActive = false;
     showBanner(
-      "Voice input is not supported in this browser. Use the text box below.",
-      { isError: false }
+      appState.browserSpeechSupported
+        ? "Could not reach Sarvam STT. Tap Speak again for browser voice, or type below."
+        : "Could not reach Sarvam STT. Please type your update below.",
+      { isError: true }
     );
+  } finally {
+    appState.isBusy = false;
     updateControls();
+  }
+}
+
+async function toggleSarvamRecording() {
+  if (appState.isListening && appState.mediaRecorder) {
+    appState.mediaRecorder.stop();
+    return;
+  }
+
+  clearBanner();
+  clearTranscriptPreview();
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    appState.mediaStream = stream;
+    appState.audioChunks = [];
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : MediaRecorder.isTypeSupported("audio/webm")
+      ? "audio/webm"
+      : "";
+    const recorder = mimeType
+      ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
+
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) {
+        appState.audioChunks.push(event.data);
+      }
+    };
+
+    recorder.onstop = () => {
+      appState.isListening = false;
+      const durationSeconds = Math.max(0, (Date.now() - appState.recordingStartMs) / 1000);
+      const recordedType = recorder.mimeType || "audio/webm";
+      const blob = new Blob(appState.audioChunks, { type: recordedType });
+      appState.audioChunks = [];
+      appState.mediaRecorder = null;
+      stopMediaRecordingCleanup();
+      updateControls();
+      uploadSarvamAudio(blob, durationSeconds);
+    };
+
+    appState.mediaRecorder = recorder;
+    appState.recordingStartMs = Date.now();
+    appState.remainingSeconds = appState.maxAudioSeconds;
+    appState.isListening = true;
+    els.transcriptBox.hidden = false;
+    els.transcriptText.textContent = `Recording (max ${appState.maxAudioSeconds}s)...`;
+    updateControls();
+
+    recorder.start(250);
+    appState.countdownTimer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - appState.recordingStartMs) / 1000);
+      appState.remainingSeconds = Math.max(0, appState.maxAudioSeconds - elapsed);
+      updateControls();
+      if (appState.remainingSeconds <= 0 && appState.mediaRecorder?.state === "recording") {
+        appState.mediaRecorder.stop();
+      }
+    }, 500);
+  } catch (err) {
+    stopMediaRecordingCleanup();
+    appState.isListening = false;
+    updateControls();
+    if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
+      showBanner(
+        "Microphone permission denied. Allow mic access or type your update below.",
+        { isError: true }
+      );
+    } else {
+      showBanner("Could not start microphone. Type your update below.", { isError: true });
+    }
+  }
+}
+
+function setupBrowserSpeechRecognition() {
+  if (!SpeechRecognitionCtor) {
     return;
   }
 
@@ -505,15 +784,16 @@ function setupSpeechRecognition() {
       .trim();
     appState.finalTranscript = "";
     appState.interimTranscript = "";
-    els.transcriptBox.hidden = true;
-    els.transcriptText.textContent = "";
 
     if (spoken) {
-      submitChatTurn(spoken);
-    } else if (!appState.speechErrorShown) {
-      showBanner("No speech detected. Tap to speak again or type below.", {
-        isError: false,
-      });
+      presentTranscriptForReview(spoken);
+    } else {
+      clearTranscriptPreview();
+      if (!appState.speechErrorShown) {
+        showBanner("No speech detected. Tap to speak again or type below.", {
+          isError: false,
+        });
+      }
     }
     appState.speechErrorShown = false;
   };
@@ -521,8 +801,8 @@ function setupSpeechRecognition() {
   appState.recognition = recognition;
 }
 
-els.pttBtn.addEventListener("click", () => {
-  if (!appState.recognition || appState.isBusy || appState.state === "saved") {
+function toggleBrowserSpeech() {
+  if (!appState.recognition) {
     return;
   }
 
@@ -545,11 +825,22 @@ els.pttBtn.addEventListener("click", () => {
     appState.recognition.start();
   } catch {
     appState.isListening = false;
-    els.transcriptBox.hidden = true;
+    clearTranscriptPreview();
     updateControls();
     showBanner("Could not start microphone. Type your update below.", {
       isError: true,
     });
+  }
+}
+
+els.pttBtn.addEventListener("click", () => {
+  if (appState.isBusy || appState.state === "saved") {
+    return;
+  }
+  if (appState.sarvamSttActive) {
+    toggleSarvamRecording();
+  } else {
+    toggleBrowserSpeech();
   }
 });
 
@@ -569,8 +860,12 @@ els.correctBtn.addEventListener("click", () => {
 els.retryBtn.addEventListener("click", retryPendingAction);
 
 els.newSessionBtn.addEventListener("click", () => {
-  if (appState.isListening && appState.recognition) {
-    appState.recognition.stop();
+  if (appState.isListening) {
+    if (appState.sarvamSttActive && appState.mediaRecorder) {
+      appState.mediaRecorder.stop();
+    } else if (appState.recognition) {
+      appState.recognition.stop();
+    }
   }
   startNewSession();
 });
@@ -579,10 +874,15 @@ els.ttsToggleBtn.addEventListener("click", () => {
   appState.ttsEnabled = !appState.ttsEnabled;
   els.ttsToggleBtn.textContent = appState.ttsEnabled ? "Voice: On" : "Voice: Off";
   els.ttsToggleBtn.setAttribute("aria-pressed", String(appState.ttsEnabled));
-  if (!appState.ttsEnabled && "speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
+  if (!appState.ttsEnabled) {
+    stopCurrentPlayback();
   }
 });
 
-setupSpeechRecognition();
-startNewSession();
+async function init() {
+  setupBrowserSpeechRecognition();
+  await loadSpeechConfig();
+  await startNewSession();
+}
+
+init();

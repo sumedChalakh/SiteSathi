@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 FieldStatus = Literal["not_asked", "reported", "none", "not_available"]
 ConversationState = Literal["gathering", "clarifying", "confirming", "saved"]
 AgentSuggestedState = Literal["gathering", "clarifying", "confirming"]
+SpeechProvider = Literal["browser", "sarvam"]
 
 VERIFICATION_NOTE = "Supervisor-reported. Not independently verified."
 
@@ -150,3 +151,28 @@ class ConfirmResponse(BaseModel):
     report: DailyReport
     created_at: datetime
     verification_note: str = VERIFICATION_NOTE
+
+
+class SpeechConfigResponse(BaseModel):
+    """Public speech configuration exposed to the frontend (never exposes keys)."""
+
+    speech_provider: SpeechProvider
+    sarvam_available: bool
+    max_audio_seconds: int
+
+
+class STTResponse(BaseModel):
+    """Response returned by POST /api/stt."""
+
+    transcript: str | None = None
+    language_code: str | None = None
+    provider: SpeechProvider
+    fallback_to_browser: bool = False
+    reason: str | None = None
+
+
+class TTSRequest(BaseModel):
+    """Request body for POST /api/tts."""
+
+    text: str = Field(min_length=1, max_length=2500)
+    language_code: str = "hi-IN"

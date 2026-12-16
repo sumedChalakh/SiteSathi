@@ -1,25 +1,23 @@
 # Architecture
 
 ```text
-Browser (mic, speaker, UI)
-   | audio                    | text
-   v                          v
-/api/stt  --> Sarvam STT    /api/chat
-                               |
-                               v
-                         agent.py --> Gemini (JSON mode)
-                               |
-                               v
-                      state.py (merge + state machine)
-                               |
-          +--------------------+------------------+
-          v                                       v
-      SQLite: sessions, turns             /api/confirm (only saver)
-                                                  |
-                                                  v
-                                      SQLite: reports --> PDF / WhatsApp text
+Browser (MediaRecorder <=28s / Web Speech fallback, Audio / SpeechSynthesis, UI)
+   | audio (POST /api/stt)           | text (POST /api/chat)
+   v                                 v
+speech.py --> Sarvam saaras:v4     agent.py --> Gemini (JSON mode)
+(fallback: browser SpeechRecognition) |
+                                      v
+                             state.py (merge + state machine + deterministic readback)
+                                      |
+                 +--------------------+------------------+
+                 v                                       v
+             SQLite: sessions, turns             /api/confirm (only saver)
+                                                         |
+                                                         v
+                                             SQLite: reports --> PDF / WhatsApp text
 
-/api/tts --> Sarvam TTS (fallback: browser speech)
+/api/tts --> speech.py --> Sarvam bulbul:v4-flash (MP3) (fallback: browser SpeechSynthesis)
+/api/speech/config --> exposes active SPEECH_PROVIDER & max_audio_seconds (no keys)
 ```
 
 ## State machine

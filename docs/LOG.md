@@ -60,3 +60,10 @@ Done: benchmarked 4-turn conversation (`3.5-flash-lite` 5.88s avg vs `3.1-flash-
 Decisions: D13 (`gemini-3.1-flash-lite` retained on latency), D14 (deterministic backend confirmation readback + single-question guard)
 Broke: F7 and F9 fixed (`F6` remains open until user updates `GEMINI_MODEL` in `.env`)
 Next: Stage 4 (Sarvam speech integration) upon approval
+
+## 2026-12-17 02:47 | Stage 4 | 15 min
+Goal: add Sarvam AI STT (`saaras:v4`, `codemix`, keyterms) and TTS (`bulbul:v4-flash`, MP3) behind `SPEECH_PROVIDER` with bounded retry and automatic browser fallback, `MediaRecorder` 28s cap, and 15-sentence Hinglish test set
+Done: verified `docs.sarvam.ai` specs; updated `.env.example`, `requirements.txt`, `app/config.py`, `app/schemas.py`; implemented `app/speech.py` (`httpx.AsyncClient`) and `/api/speech/config`, `/api/stt`, `/api/tts` in `app/main.py`; updated `static/index.html` and `static/app.js` with 28s `MediaRecorder`, transcript review-before-send, and browser `SpeechRecognition`/`SpeechSynthesis` fallback; added `tests/hinglish_stt_cases.json`, `tests/test_speech.py`, and manual human-voice checklist in `docs/TEST_PLAN.md`
+Decisions: D15 (`httpx.AsyncClient`), D16 (`saaras:v4` + `bulbul:v4-flash` + `browser` default), D17 (review transcript before sending to `/api/chat`)
+Broke: see FAILURES F10 (live Sarvam synthetic round-trip pending `SARVAM_API_KEY` in `.env`)
+Next: Stage 5 (report output: list, detail, PDF, WhatsApp text) upon approval

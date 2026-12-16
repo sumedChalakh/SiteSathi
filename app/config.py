@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 
@@ -11,6 +12,12 @@ DEFAULT_SYSTEM_PROMPT_PATH = PROJECT_ROOT / "docs" / "prompts" / "system_prompt.
 DEFAULT_DB_PATH = PROJECT_ROOT / "sitesaathi.db"
 DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
 DEFAULT_GEMINI_TIMEOUT_SECONDS = 25.0
+DEFAULT_SARVAM_STT_MODEL = "saaras:v4"
+DEFAULT_SARVAM_TTS_MODEL = "bulbul:v4-flash"
+DEFAULT_SARVAM_TIMEOUT_SECONDS = 15.0
+DEFAULT_SARVAM_MAX_AUDIO_SECONDS = 28
+
+SpeechProvider = Literal["browser", "sarvam"]
 
 
 @dataclass(frozen=True)
@@ -22,6 +29,26 @@ class Settings:
     gemini_timeout_seconds: float
     system_prompt_path: Path
     db_path: Path
+    sarvam_api_key: str | None
+    speech_provider: SpeechProvider
+    sarvam_stt_model: str
+    sarvam_tts_model: str
+    sarvam_timeout_seconds: float
+    sarvam_max_audio_seconds: int
+
+
+def _parse_float(raw: str | None, default: float) -> float:
+    try:
+        return float(raw) if raw is not None else default
+    except ValueError:
+        return default
+
+
+def _parse_int(raw: str | None, default: int) -> int:
+    try:
+        return int(raw) if raw is not None else default
+    except ValueError:
+        return default
 
 
 def get_settings(db_path_override: Path | str | None = None) -> Settings:
@@ -30,12 +57,7 @@ def get_settings(db_path_override: Path | str | None = None) -> Settings:
 
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip() or None
     model = (os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
-
-    raw_timeout = os.getenv("GEMINI_TIMEOUT_SECONDS", str(DEFAULT_GEMINI_TIMEOUT_SECONDS))
-    try:
-        timeout = float(raw_timeout)
-    except ValueError:
-        timeout = DEFAULT_GEMINI_TIMEOUT_SECONDS
+    timeout = _parse_float(os.getenv("GEMINI_TIMEOUT_SECONDS"), DEFAULT_GEMINI_TIMEOUT_SECONDS)
 
     if db_path_override is not None:
         resolved_db_path = Path(db_path_override)
@@ -43,15 +65,35 @@ def get_settings(db_path_override: Path | str | None = None) -> Settings:
         raw_db_path = (os.getenv("DB_PATH") or "").strip()
         resolved_db_path = Path(raw_db_path) if raw_db_path else DEFAULT_DB_PATH
 
+    sarvam_key = (os.getenv("SARVAM_API_KEY") or "").strip() or None
+    raw_provider = (os.getenv("SPEECH_PROVIDER") or "browser").strip().lower()
+    speech_provider: SpeechProvider = "sarvam" if raw_provider == "sarvam" else "browser"
+
+    sarvam_stt_model = (os.getenv("SARVAM_STT_MODEL") or DEFAULT_SARVAM_STT_MODEL).strip() or DEFAULT_SARVAM_STT_MODEL
+    sarvam_tts_model = (os.getenv("SARVAM_TTS_MODEL") or DEFAULT_SARVAM_TTS_MODEL).strip() or DEFAULT_SARVAM_TTS_MODEL
+    sarvam_timeout = _parse_float(os.getenv("SARVAM_TIMEOUT_SECONDS"), DEFAULT_SARVAM_TIMEOUT_SECONDS)
+    sarvam_max_audio = _parse_int(os.getenv("SARVAM_MAX_AUDIO_SECONDS"), DEFAULT_SARVAM_MAX_AUDIO_SECONDS)
+
     return Settings(
         gemini_api_key=api_key,
         gemini_model=model,
         gemini_timeout_seconds=timeout,
         system_prompt_path=DEFAULT_SYSTEM_PROMPT_PATH,
         db_path=resolved_db_path,
+        sarvam_api_key=sarvam_key,
+        speech_provider=speech_provider,
+        sarvam_stt_model=sarvam_stt_model,
+        sarvam_tts_model=sarvam_tts_model,
+        sarvam_timeout_seconds=sarvam_timeout,
+        sarvam_max_audio_seconds=sarvam_max_audio,
     )
 
 
 def has_gemini_api_key() -> bool:
     """Return True if a non-empty GEMINI_API_KEY is configured."""
     return get_settings().gemini_api_key is not None
+
+
+def has_sarvam_api_key() -> bool:
+    """Return True if a non-empty SARVAM_API_KEY is configured."""
+    return get_settings().sarvam_api_key is not None

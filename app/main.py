@@ -1,15 +1,15 @@
 """FastAPI application factory and Stage 2 API endpoints."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.agent import agent_turn
-from app.config import PROJECT_ROOT, get_settings
+from app.config import PROJECT_ROOT, Settings, get_settings
 from app.db import (
     SessionNotFoundError,
     confirm_and_save_report,
@@ -27,22 +27,38 @@ from app.schemas import (
     ConfirmRequest,
     ConfirmResponse,
     ReportRecord,
+    STTResponse,
     Session,
     SessionCreateResponse,
+    SpeechConfigResponse,
+    TTSRequest,
     VERIFICATION_NOTE,
+)
+from app.speech import (
+    AudioValidationError,
+    SarvamFallbackError,
+    synthesize_with_sarvam,
+    transcribe_with_sarvam,
+    validate_audio_upload,
 )
 from app.state import ConfirmConflictError
 
 AgentTurnFn = Callable[[Session, str], tuple[Session, AgentResponse]]
+STTFn = Callable[[bytes, str, str, str, Settings], Awaitable[STTResponse]]
+TTSFn = Callable[[str, str, Settings], Awaitable[bytes]]
 
 
 def create_app(
     db_path: Path | str | None = None,
     agent_turn_fn: AgentTurnFn | None = None,
+    stt_fn: STTFn | None = None,
+    tts_fn: TTSFn | None = None,
 ) -> FastAPI:
     """Create a FastAPI app bound to an isolated or configured SQLite database."""
     resolved_db_path = get_settings(db_path_override=db_path).db_path
     turn_handler = agent_turn_fn or agent_turn
+    stt_handler = stt_fn or transcribe_with_sarvam
+    tts_handler = tts_fn or synthesize_with_sarvam
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI):
@@ -52,6 +68,8 @@ def create_app(
     fastapi_app = FastAPI(title="SiteSaathi", lifespan=lifespan)
     fastapi_app.state.db_path = resolved_db_path
     fastapi_app.state.agent_turn_fn = turn_handler
+    fastapi_app.state.stt_fn = stt_handler
+    fastapi_app.state.tts_fn = tts_handler
     # Initialize immediately when an explicit db_path is passed (e.g., pytest tmp_path);
     # default module-level app initializes on server startup in lifespan so imports stay side-effect free.
     if db_path is not None:
@@ -69,6 +87,63 @@ def create_app(
     def health() -> dict[str, str]:
         """Basic health check endpoint."""
         return {"status": "ok"}
+
+    @fastapi_app.get("/api/speech/config", response_model=SpeechConfigResponse)
+    def speech_config() -> SpeechConfigResponse:
+        """Return active speech provider and recording cap without exposing secrets."""
+        settings = get_settings(db_path_override=fastapi_app.state.db_path)
+        return SpeechConfigResponse(
+            speech_provider=settings.speech_provider,
+            sarvam_available=bool(
+                settings.speech_provider == "sarvam" and settings.sarvam_api_key
+            ),
+            max_audio_seconds=settings.sarvam_max_audio_seconds,
+        )
+
+    @fastapi_app.post("/api/stt", response_model=STTResponse)
+    async def speech_to_text(
+        file: UploadFile = File(...),
+        language_code: str = Form("hi-IN"),
+        duration_seconds: float | None = Form(None),
+    ) -> STTResponse:
+        """Transcribe uploaded push-to-talk audio via Sarvam STT with fallback signal."""
+        settings = get_settings(db_path_override=fastapi_app.state.db_path)
+        audio_bytes = await file.read()
+        try:
+            validate_audio_upload(
+                audio_bytes,
+                duration_seconds=duration_seconds,
+                max_seconds=settings.sarvam_max_audio_seconds,
+            )
+        except AudioValidationError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+        return await fastapi_app.state.stt_fn(
+            audio_bytes,
+            file.filename or "recording.webm",
+            file.content_type or "audio/webm",
+            language_code,
+            settings,
+        )
+
+    @fastapi_app.post("/api/tts")
+    async def text_to_speech(req: TTSRequest) -> Response:
+        """Synthesize reply text via Sarvam TTS (MP3) or return 503 fallback signal."""
+        settings = get_settings(db_path_override=fastapi_app.state.db_path)
+        try:
+            audio_bytes = await fastapi_app.state.tts_fn(
+                req.text,
+                req.language_code,
+                settings,
+            )
+        except AudioValidationError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except SarvamFallbackError as exc:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": str(exc), "fallback_to_browser": True},
+            )
+        return Response(content=audio_bytes, media_type="audio/mpeg")
 
     @fastapi_app.post("/api/session", response_model=SessionCreateResponse)
     def start_session() -> SessionCreateResponse:
