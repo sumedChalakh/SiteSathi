@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SYSTEM_PROMPT_PATH = PROJECT_ROOT / "docs" / "prompts" / "system_prompt.md"
+DEFAULT_DB_PATH = PROJECT_ROOT / "sitesaathi.db"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GEMINI_TIMEOUT_SECONDS = 15.0
 
@@ -20,9 +21,10 @@ class Settings:
     gemini_model: str
     gemini_timeout_seconds: float
     system_prompt_path: Path
+    db_path: Path
 
 
-def get_settings() -> Settings:
+def get_settings(db_path_override: Path | str | None = None) -> Settings:
     """Load .env if present and return current environment settings."""
     load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
 
@@ -35,11 +37,18 @@ def get_settings() -> Settings:
     except ValueError:
         timeout = DEFAULT_GEMINI_TIMEOUT_SECONDS
 
+    if db_path_override is not None:
+        resolved_db_path = Path(db_path_override)
+    else:
+        raw_db_path = (os.getenv("DB_PATH") or "").strip()
+        resolved_db_path = Path(raw_db_path) if raw_db_path else DEFAULT_DB_PATH
+
     return Settings(
         gemini_api_key=api_key,
         gemini_model=model,
         gemini_timeout_seconds=timeout,
         system_prompt_path=DEFAULT_SYSTEM_PROMPT_PATH,
+        db_path=resolved_db_path,
     )
 
 

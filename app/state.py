@@ -316,17 +316,26 @@ def apply_agent_turn(
     return session, updated_response
 
 
-def confirm_session(session: Session) -> tuple[Session, bool]:
-    """Backend-only confirmation gate. Returns (session, already_saved)."""
-    if session.state == "saved" and session.report.supervisor_confirmed:
-        return session, True
-
+def validate_can_confirm(session: Session) -> None:
+    """Validate that a session is in 'confirming' state with all required fields."""
     if session.state != "confirming" or not is_report_complete(session.report):
         raise ConfirmConflictError(
             f"Cannot confirm report in state '{session.state}' with missing fields: "
             f"{missing_required_fields(session.report)}"
         )
 
-    session.report.supervisor_confirmed = True
+
+def build_saved_report(report: DailyReport) -> DailyReport:
+    """Return a copy of the report marked as supervisor-confirmed."""
+    return report.model_copy(update={"supervisor_confirmed": True})
+
+
+def confirm_session(session: Session) -> tuple[Session, bool]:
+    """In-memory confirmation helper for Stage 1/CLI. Returns (session, already_saved)."""
+    if session.state == "saved" and session.report.supervisor_confirmed:
+        return session, True
+
+    validate_can_confirm(session)
+    session.report = build_saved_report(session.report)
     session.state = "saved"
     return session, False

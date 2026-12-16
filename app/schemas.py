@@ -10,6 +10,8 @@ FieldStatus = Literal["not_asked", "reported", "none", "not_available"]
 ConversationState = Literal["gathering", "clarifying", "confirming", "saved"]
 AgentSuggestedState = Literal["gathering", "clarifying", "confirming"]
 
+VERIFICATION_NOTE = "Supervisor-reported. Not independently verified."
+
 
 class WorkItem(BaseModel):
     """One construction work activity completed or progressed on site."""
@@ -86,9 +88,65 @@ class Turn(BaseModel):
 
 
 class Session(BaseModel):
-    """In-memory conversation session for Stage 1 (persisted in SQLite in Stage 2)."""
+    """In-memory/persisted conversation session."""
 
     session_id: str = Field(default_factory=lambda: str(uuid4()))
     state: ConversationState = "gathering"
     report: DailyReport = Field(default_factory=DailyReport)
     turns: list[Turn] = Field(default_factory=list)
+
+
+class SessionCreateResponse(BaseModel):
+    """Response returned by POST /api/session."""
+
+    session_id: str
+    state: ConversationState
+    report: DailyReport
+    greeting: str
+
+
+class ChatRequest(BaseModel):
+    """Request body for POST /api/chat."""
+
+    session_id: str
+    message: str
+
+
+class ChatResponse(BaseModel):
+    """Response returned by POST /api/chat."""
+
+    session_id: str
+    reply: str
+    state: ConversationState
+    report: DailyReport
+    missing: list[str] = Field(default_factory=list)
+
+
+class ConfirmRequest(BaseModel):
+    """Request body for POST /api/confirm."""
+
+    session_id: str
+
+
+class ReportRecord(BaseModel):
+    """Persisted Daily Progress Report returned by report read endpoints."""
+
+    id: int
+    session_id: str
+    report_date: date
+    site_name: str | None = None
+    report: DailyReport
+    created_at: datetime
+    verification_note: str = VERIFICATION_NOTE
+
+
+class ConfirmResponse(BaseModel):
+    """Response returned by POST /api/confirm."""
+
+    report_id: int
+    session_id: str
+    state: ConversationState
+    already_saved: bool
+    report: DailyReport
+    created_at: datetime
+    verification_note: str = VERIFICATION_NOTE

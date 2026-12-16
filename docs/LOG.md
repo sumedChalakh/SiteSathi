@@ -25,3 +25,10 @@ Done: implemented `app/config.py`, `app/schemas.py`, `app/state.py`, `app/agent.
 Decisions: D6 (`google-genai` + `python-dotenv`, `gemini-3.8-flash` default), D7 (`FieldStatus` enums for manpower/materials), D8 (separate `ExtractedReport` vs `DailyReport`)
 Broke: see FAILURES F3 (real-model manual test not run because `GEMINI_API_KEY` is not set)
 Next: Stage 2 (API and SQLite persistence) upon approval
+
+## 2026-12-17 01:51 | Stage 2 | 15 min
+Goal: FastAPI endpoints (`POST /api/session`, `/api/chat`, `/api/confirm`, `GET /api/reports`, `/api/reports/{id}`, `/api/reports/{id}/pdf`, `/health`) and SQLite persistence (`sessions`, `turns`, `reports`)
+Done: added `db_path` config, API Pydantic schemas with backend `VERIFICATION_NOTE`, separated `validate_can_confirm`/`build_saved_report` in `app/state.py`, built `app/db.py` with `BEGIN IMMEDIATE` transactions and idempotent `confirm_and_save_report`, built `create_app` factory and all routes in `app/main.py`, added `tests/test_api.py` (23 passed in `pytest -q`), and proved report persistence across live `uvicorn` stop/restart using a temp `DB_PATH`
+Decisions: D9 (`create_app` factory), D10 (`BEGIN IMMEDIATE` + `UNIQUE(session_id)`), D11 (`501` PDF stub until Stage 5)
+Broke: see FAILURES F4 (`executescript` implicit commit inside `BEGIN IMMEDIATE` fixed)
+Next: Stage 3 (frontend with browser speech) upon approval
